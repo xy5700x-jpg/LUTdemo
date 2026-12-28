@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -37,6 +38,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -52,6 +56,7 @@ import com.example.lutdemo.ui.components.ChipSelector
 import com.example.lutdemo.ui.components.ColorDotSelector
 import com.example.lutdemo.ui.components.CompareMode
 import com.example.lutdemo.ui.components.CompareView
+import com.example.lutdemo.ui.components.LutGallery
 import com.example.lutdemo.ui.components.SectionCard
 import kotlin.math.roundToInt
 
@@ -120,7 +125,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 OutlinedButton(
                     onClick = { pickLut.launch(arrayOf("*/*")) },
                     modifier = Modifier.weight(1f)
-                ) { Text("选择 LUT") }
+                ) { Text("导入 LUT") }
 
                 OutlinedButton(
                     onClick = { showExportDialog = true },
@@ -129,14 +134,21 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 ) { Text("导出") }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = viewModel::onSampleLutSelected) { Text("示例 LUT") }
-                TextButton(onClick = viewModel::savePreset) { Text("保存预设") }
-                TextButton(onClick = viewModel::loadPreset) { Text("载入预设") }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = viewModel::onAiRetouch,
+                    enabled = !state.aiLoading,
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (state.aiLoading) "AI 分析中…" else "AI 自动修图") }
+                TextButton(onClick = viewModel::savePreset) { Text("存预设") }
+                TextButton(onClick = viewModel::loadPreset) { Text("载预设") }
                 TextButton(onClick = viewModel::resetParams) { Text("重置") }
             }
 
-            if (state.isLoading || state.isExporting) {
+            if (state.isLoading || state.isExporting || state.aiLoading) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
@@ -162,10 +174,17 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                         modifier = Modifier.height(340.dp)
                     )
                     ExifSummary(state.exif)
+                    state.aiSummary?.let { summary ->
+                        Text(
+                            text = "AI：$summary",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
 
-            LutSection(state, viewModel)
+            LutSection(state, onImportLut = { pickLut.launch(arrayOf("*/*")) }, viewModel = viewModel)
             AdjustSection(state.params.adjustments, viewModel)
             WatermarkSection(state.params.watermark, state.exif, viewModel)
 
@@ -179,6 +198,71 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
             onConfirm = { format, quality, keepExif ->
                 showExportDialog = false
                 viewModel.export(format, quality, keepExif)
+            }
+        )
+    }
+
+    // 上次崩溃日志：方便远程定位闪退
+    state.crashLog?.let { log ->
+        val clipboard = LocalClipboardManager.current
+        AlertDialog(
+            onDismissRequest = viewModel::consumeCrashLog,
+            title = { Text("上次崩溃日志") },
+            text = {
+                SelectionContainer {
+                    Text(
+                        text = log,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier
+                            .height(320.dp)
+                            .verticalScroll(rememberScrollState())
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    clipboard.setText(AnnotatedString(log))
+                    viewModel.consumeCrashLog()
+                }) { Text("复制并关闭") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::consumeCrashLog) { Text("关闭") }
+            }
+        )
+    }
+
+    // Gemini Key 输入
+    if (state.showAiKeyDialog) {
+        var key by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = viewModel::dismissAiKeyDialog,
+            title = { Text("填入 Gemini 免费 API Key") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "到 aistudio.google.com 免费申请一个 Key，填一次即长期保存在本机，仅用于调用 Gemini 分析照片。",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = key,
+                        onValueChange = { key = it },
+                        label = { Text("API Key") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "免费额度每天上千次，每月修 20 张远远用不完。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.submitAiKey(key) }) { Text("保存并修图") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissAiKeyDialog) { Text("取消") }
             }
         )
     }
@@ -225,12 +309,22 @@ private fun ExifSummary(exif: ExifInfo?) {
     )
 }
 
-/** LUT 区块：加载状态、强度、移除按钮 */
+/** LUT 区块：内置风格缩略图 + 强度 + 文件导入 */
 @Composable
-private fun LutSection(state: EditorUiState, viewModel: EditorViewModel) {
-    SectionCard(title = "3D LUT") {
+private fun LutSection(
+    state: EditorUiState,
+    onImportLut: () -> Unit,
+    viewModel: EditorViewModel
+) {
+    SectionCard(title = "风格 / 3D LUT") {
+        LutGallery(
+            previews = state.lutPreviews,
+            selectedPath = state.params.lutPath,
+            onSelect = { preview -> viewModel.applyLut(preview.path) },
+            onClear = viewModel::clearLut
+        )
         Text(
-            text = state.lutName ?: "未加载 LUT（可点上方「选择 LUT」或「示例 LUT」）",
+            text = state.lutName ?: "未套用 LUT（点上方缩略图即可预览效果）",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -242,8 +336,8 @@ private fun LutSection(state: EditorUiState, viewModel: EditorViewModel) {
                 valueText = "${(state.params.lutStrength * 100).roundToInt()}%",
                 onChange = { viewModel.setLutStrength(it / 100f) }
             )
-            TextButton(onClick = viewModel::clearLut) { Text("移除 LUT") }
         }
+        TextButton(onClick = onImportLut) { Text("从文件导入 .cube") }
     }
 }
 
@@ -333,7 +427,9 @@ private fun WatermarkSection(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                val preview = ExifWatermarkFormatter.format(exif, config.template)
+                val preview = remember(exif, config.template) {
+                    runCatching { ExifWatermarkFormatter.format(exif, config.template) }.getOrDefault("")
+                }
                 Text(
                     text = if (preview.isEmpty()) "当前 EXIF 缺失，水印不会绘制" else "预览：$preview",
                     style = MaterialTheme.typography.bodySmall,

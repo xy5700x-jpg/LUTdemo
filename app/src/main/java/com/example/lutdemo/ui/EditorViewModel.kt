@@ -5,8 +5,11 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.lutdemo.CrashReporter
 import com.example.lutdemo.core.ExifInfo
 import com.example.lutdemo.core.ImageProcessManager
+import com.example.lutdemo.core.ai.AiKeyStore
+import com.example.lutdemo.core.ai.GeminiRetoucher
 import com.example.lutdemo.core.export.ImageExporter
 import com.example.lutdemo.core.params.Adjustments
 import com.example.lutdemo.core.params.EditParams
@@ -43,6 +46,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var exif: ExifInfo? = null
     private var sourceUri: Uri? = null
 
+    /** 内置风格 LUT（启动时加载，AI 返回的 lut id 也从这里映射） */
+    private var builtInLuts: List<ImageProcessManager.BuiltInLut> = emptyList()
+
     init {
         // 参数变化后延迟 100ms 再渲染，连续拖动滑块只会渲染最后一次
         viewModelScope.launch {
@@ -53,6 +59,31 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     renderPreview(params)
                 }
         }
+        // 上次崩溃日志（有的话弹窗展示）
+        val app = getApplication<Application>()
+        _state.update { it.copy(crashLog = CrashReporter.last(app)) }
+        // 内置风格 LUT：先用渐变色卡出缩略图，选图后再换成真实照片
+        viewModelScope.launch {
+            builtInLuts = manager.loadBuiltInLuts()
+            refreshLutPreviews()
+        }
+    }
+
+    /** 重新生成内置风格缩略图（底图优先用当前照片） */
+    private suspend fun refreshLutPreviews() {
+        if (builtInLuts.isEmpty()) return
+        val thumbs = runCatching {
+            manager.lutThumbnails(builtInLuts.map { it.lut }, 160, previewSource)
+        }.getOrNull() ?: return
+        val previews = builtInLuts.mapIndexed { index, item ->
+            LutPreview(item.preset.id, item.preset.name, item.path, thumbs.getOrNull(index))
+        }
+        _state.update { it.copy(lutPreviews = previews) }
+    }
+
+    /** 点选内置风格 */
+    fun applyLut(path: String) {
+        _state.update { it.copy(params = it.params.copy(lutPath = path, lutStrength = 1f)) }
     }
 
     // ---------------------------------------------------------------- 图片 / LUT
@@ -76,6 +107,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     }
                     renderPreview(_state.value.params)
+                    refreshLutPreviews()
                 }
                 .onFailure { error ->
                     _state.update {
@@ -107,27 +139,83 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** 加载 assets 里的示例 LUT，方便没有素材时验证链路 */
-    fun onSampleLutSelected() {
+    /** 移除当前 LUT */
+    fun clearLut() {
+        _state.update { it.copy(params = it.params.copy(lutPath = null, lutStrength = 1f)) }
+    }
+
+    // ---------------------------------------------------------------- AI 修图
+
+    /**
+     * AI 自动修图入口：
+     * - 没配 Key → 弹窗让用户填（免费 Key，存本地）
+     * - 有 Key → 分析当前照片并直接套用推荐参数 + 推荐 LUT
+     */
+    fun onAiRetouch() {
+        if (previewSource == null) {
+            postMessage("请先选择一张图片")
+            return
+        }
+        if (AiKeyStore.get(getApplication<Application>()) == null) {
+            _state.update { it.copy(showAiKeyDialog = true) }
+            return
+        }
+        runAiRetouch()
+    }
+
+    /** 用户填完 Key：保存并立即跑一次 */
+    fun submitAiKey(key: String) {
+        if (key.isBlank()) {
+            postMessage("Key 不能为空")
+            return
+        }
+        AiKeyStore.save(getApplication<Application>(), key)
+        _state.update { it.copy(showAiKeyDialog = false) }
+        runAiRetouch()
+    }
+
+    fun dismissAiKeyDialog() {
+        _state.update { it.copy(showAiKeyDialog = false) }
+    }
+
+    /** 真正调用 Gemini 并把结果套到参数上 */
+    private fun runAiRetouch() {
+        val source = previewSource ?: return
+        val key = AiKeyStore.get(getApplication<Application>()) ?: return
         viewModelScope.launch {
-            runCatching { manager.importLutFromAssets("luts/sample_warm.cube") }
-                .onSuccess { imported ->
-                    _state.update {
-                        it.copy(
-                            params = it.params.copy(lutPath = imported.path, lutStrength = 1f),
-                            message = "已加载示例 LUT"
+            _state.update { it.copy(aiLoading = true) }
+            runCatching { GeminiRetoucher.analyze(key, source) }
+                .onSuccess { suggestion ->
+                    val matched = builtInLuts.firstOrNull { it.preset.id == suggestion.lutId }
+                    _state.update { current ->
+                        current.copy(
+                            aiLoading = false,
+                            aiSummary = buildString {
+                                append(suggestion.summary)
+                                if (suggestion.scene.isNotBlank()) append("（").append(suggestion.scene).append("）")
+                            },
+                            params = current.params.copy(
+                                lutPath = matched?.path ?: current.params.lutPath,
+                                lutStrength = if (matched != null) 0.9f else current.params.lutStrength,
+                                adjustments = suggestion.adjustments
+                            )
                         )
                     }
                 }
                 .onFailure { error ->
-                    _state.update { it.copy(message = "示例 LUT 加载失败：${error.message}") }
+                    _state.update {
+                        it.copy(aiLoading = false, message = "AI 修图失败：${error.message}")
+                    }
                 }
         }
     }
 
-    /** 移除当前 LUT */
-    fun clearLut() {
-        _state.update { it.copy(params = it.params.copy(lutPath = null, lutStrength = 1f)) }
+    // ---------------------------------------------------------------- 崩溃日志
+
+    /** 关掉崩溃日志弹窗并清除记录 */
+    fun consumeCrashLog() {
+        CrashReporter.clear(getApplication<Application>())
+        _state.update { it.copy(crashLog = null) }
     }
 
     // ---------------------------------------------------------------- 参数

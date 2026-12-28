@@ -23,7 +23,10 @@ object WatermarkRenderer {
     fun resolveText(config: WatermarkConfig, exif: ExifInfo?): String = when (config.mode) {
         WatermarkMode.NONE -> ""
         WatermarkMode.CUSTOM -> config.text.trim()
-        WatermarkMode.EXIF -> ExifWatermarkFormatter.format(exif, config.template)
+        // 模板渲染包一层 runCatching：任何 EXIF 异常都不应该让整条渲染链崩溃
+        WatermarkMode.EXIF -> runCatching {
+            ExifWatermarkFormatter.format(exif, config.template)
+        }.getOrDefault("")
     }
 
     /**

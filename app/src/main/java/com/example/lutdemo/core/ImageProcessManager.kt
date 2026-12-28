@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.lutdemo.core.adjust.ColorGrader
 import com.example.lutdemo.core.export.ImageExporter
+import com.example.lutdemo.core.lut.BuiltInLuts
 import com.example.lutdemo.core.lut.CubeLut
 import com.example.lutdemo.core.lut.CubeLutParser
 import com.example.lutdemo.core.lut.LutProcessor
@@ -42,6 +43,82 @@ class ImageProcessManager(private val context: Context) {
     /** 导入结果：LUT 已落盘到私有目录，后续只依赖 [path] */
     data class ImportedLut(val path: String, val name: String, val lut: CubeLut)
 
+    /** 内置风格：预设信息 + 落盘路径 + 解析结果 */
+    data class BuiltInLut(val preset: BuiltInLuts.Preset, val path: String, val lut: CubeLut)
+
+    /**
+     * 加载全部内置风格 LUT（首次从 assets 复制到私有目录，之后走缓存）。
+     * 单个文件损坏不会影响其它风格。
+     */
+    suspend fun loadBuiltInLuts(): List<BuiltInLut> = withContext(Dispatchers.IO) {
+        BuiltInLuts.ALL.mapNotNull { preset ->
+            runCatching {
+                val target = File(lutDir(), File(preset.assetPath).name)
+                if (!target.exists()) {
+                    context.assets.open(preset.assetPath).use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+                val lut = lutCache[target.absolutePath]
+                    ?: CubeLutParser.parse(target).also { lutCache[target.absolutePath] = it }
+                BuiltInLut(preset, target.absolutePath, lut)
+            }.getOrNull()
+        }
+    }
+
+    /**
+     * 为每个 LUT 生成一张预览缩略图（同一张底图套不同 LUT，一眼看出风格差异）。
+     *
+     * @param source 当前图片；为 null 时用彩虹渐变卡，没选图也能预览
+     */
+    suspend fun lutThumbnails(
+        luts: List<CubeLut>,
+        sizePx: Int,
+        source: Bitmap?
+    ): List<Bitmap> = withContext(Dispatchers.Default) {
+        val base = if (source != null) centerSquare(source, sizePx) else gradientThumbnail(sizePx)
+        val width = base.width
+        val height = base.height
+        val template = IntArray(width * height)
+        base.getPixels(template, 0, width, 0, 0, width, height)
+
+        luts.map { lut ->
+            val pixels = template.copyOf()
+            LutProcessor.mapPixels(pixels, lut, 1f)
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                it.setPixels(pixels, 0, width, 0, 0, width, height)
+            }
+        }
+    }
+
+    /** 居中裁正方形并缩放，用于缩略图 */
+    private fun centerSquare(source: Bitmap, sizePx: Int): Bitmap {
+        val side = minOf(source.width, source.height)
+        val x = (source.width - side) / 2
+        val y = (source.height - side) / 2
+        val crop = Bitmap.createBitmap(source, x, y, side, side)
+        val scaled = Bitmap.createScaledBitmap(crop, sizePx, sizePx, true)
+        if (scaled !== crop) crop.recycle()
+        return scaled
+    }
+
+    /** 没有图片时用的渐变底图（左红右青、上暗下亮，能体现色偏） */
+    private fun gradientThumbnail(sizePx: Int): Bitmap {
+        val pixels = IntArray(sizePx * sizePx)
+        val last = (sizePx - 1).coerceAtLeast(1)
+        for (y in 0 until sizePx) {
+            for (x in 0 until sizePx) {
+                val r = x * 255 / last
+                val g = y * 255 / last
+                val b = (x + y) * 255 / (last * 2)
+                pixels[y * sizePx + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        return Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).also {
+            it.setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
+        }
+    }
+
     /** 已解析 LUT 缓存，key 为绝对路径 */
     private val lutCache = ConcurrentHashMap<String, CubeLut>()
 
@@ -69,21 +146,6 @@ class ImageProcessManager(private val context: Context) {
             target.outputStream().use { output -> input.copyTo(output) }
         } ?: throw IOException("无法读取 LUT 文件")
 
-        val lut = CubeLutParser.parse(target)
-        lutCache[target.absolutePath] = lut
-        ImportedLut(target.absolutePath, target.name, lut)
-    }
-
-    /**
-     * 从 assets 导入内置示例 LUT（方便没有 LUT 文件时快速验证链路）。
-     *
-     * @param assetName 例如 "luts/sample_warm.cube"
-     */
-    suspend fun importLutFromAssets(assetName: String): ImportedLut = withContext(Dispatchers.IO) {
-        val target = File(lutDir(), File(assetName).name)
-        context.assets.open(assetName).use { input ->
-            target.outputStream().use { output -> input.copyTo(output) }
-        }
         val lut = CubeLutParser.parse(target)
         lutCache[target.absolutePath] = lut
         ImportedLut(target.absolutePath, target.name, lut)
