@@ -24,7 +24,9 @@ object ExifWatermarkFormatter {
         "{model}", "{make}", "{lens}", "{aperture}", "{shutter}", "{iso}", "{focal}", "{date}"
     )
 
-    private val PLACEHOLDER = Regex("\\{([A-Za-z0-9_]+)}")
+    // 注意：Android ICU 正则不支持 "\{" 转义（Java 标准库可以），
+    // 这里用字符类 "[{]" / "[}]" 匹配字面花括号，保证两端引擎都能编译。
+    private val PLACEHOLDER = Regex("[{]([A-Za-z0-9_]+)[}]")
     private val WHITESPACE = Regex("\\s+")
 
     /**
