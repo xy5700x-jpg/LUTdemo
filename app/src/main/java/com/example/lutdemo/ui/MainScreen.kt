@@ -495,7 +495,7 @@ private fun ExportDialog(
     onConfirm: (ImageExporter.Format, Int, Boolean) -> Unit
 ) {
     var format by remember { mutableStateOf(ImageExporter.Format.JPEG) }
-    var quality by remember { mutableFloatStateOf(92f) }
+    var quality by remember { mutableFloatStateOf(100f) }
     var keepExif by remember { mutableStateOf(true) }
 
     AlertDialog(
@@ -535,6 +535,12 @@ private fun ExportDialog(
                         modifier = Modifier.padding(start = 8.dp)
                     )
                 }
+                Text(
+                    text = "按原图分辨率导出（长边超过 8000px 才会兜底降采样）；" +
+                        "JPG 质量 100 已接近无损，要真正无损请选 PNG。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Text(
                     text = "保存位置：相册 Pictures/LUTDemo",
                     style = MaterialTheme.typography.bodySmall,

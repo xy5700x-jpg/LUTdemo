@@ -33,8 +33,14 @@ class ImageProcessManager(private val context: Context) {
         /** 预览图长边上限：足够看清效果，又能保证滑块实时性 */
         const val PREVIEW_MAX_SIZE = 1440
 
-        /** 导出图长边上限：避免超大图 OOM（4000 万像素级的图会被降采样） */
-        const val EXPORT_MAX_SIZE = 4096
+        /**
+         * 导出长边上限：**只在极端尺寸时兜底**（>8000px，约 6400 万像素以上）。
+         * 相机常见 24MP（6000×4000）完全按原分辨率处理，不降采样。
+         */
+        const val EXPORT_MAX_SIZE = 8000
+
+        /** 分条处理时每条的目标像素数，控制全尺寸导出的峰值内存（约 8MB/条） */
+        private const val BAND_PIXELS = 2_000_000
     }
 
     /** 加载结果：编辑用的预览位图 + EXIF */
@@ -217,26 +223,43 @@ class ImageProcessManager(private val context: Context) {
     /**
      * 原地处理一张位图：LUT → 调色 → 水印。
      *
-     * 之所以要求位图可变（mutable = true），是为了复用同一块内存，减少大图峰值占用。
+     * 大图按「横条」处理：每次只取 [BAND_PIXELS] 个像素到缓冲区，
+     * 峰值内存 ≈ 位图本身 + 一条缓冲（约 8MB），所以 24MP 原图也不需要降采样，
+     * 不会因为要再开一份全画幅 IntArray 而 OOM。
      */
     private fun processInPlace(bitmap: Bitmap, params: EditParams, exif: ExifInfo?) {
         val width = bitmap.width
         val height = bitmap.height
         if (width <= 0 || height <= 0) return
 
-        val pixels = IntArray(width * height)
-        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-
-        // 1) 3D LUT（含强度混合）
         val lut = params.lutPath?.let { lutOf(it) }
-        if (lut != null && params.lutStrength > 0f) {
-            LutProcessor.mapPixels(pixels, lut, params.lutStrength)
+        val useLut = lut != null && params.lutStrength > 0f
+
+        val bandHeight = (BAND_PIXELS / width).coerceAtLeast(1).coerceAtMost(height)
+        val pixels = IntArray(width * bandHeight)
+
+        var y = 0
+        while (y < height) {
+            val rows = minOf(bandHeight, height - y)
+            val count = width * rows
+            bitmap.getPixels(pixels, 0, width, 0, y, width, rows)
+
+            // 1) 3D LUT（含强度混合）
+            if (useLut) {
+                LutProcessor.mapPixels(pixels, lut!!, params.lutStrength, count)
+            }
+            // 2) 基础调色（暗角按全局坐标计算）
+            ColorGrader.apply(
+                pixels = pixels,
+                width = width,
+                height = rows,
+                adj = params.adjustments,
+                yOffset = y,
+                fullHeight = height
+            )
+            bitmap.setPixels(pixels, 0, width, 0, y, width, rows)
+            y += rows
         }
-
-        // 2) 基础调色
-        ColorGrader.apply(pixels, width, height, params.adjustments)
-
-        bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
 
         // 3) 文字水印（画在调色后的图上）
         WatermarkRenderer.render(bitmap, params.watermark, exif)

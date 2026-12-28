@@ -115,9 +115,15 @@ object GeminiRetoucher {
         )
     }
 
-    /** 压缩成 768px 长边的 JPEG 并 base64，控制请求体积与 token 消耗 */
+    /**
+     * 生成「给 AI 看」的缩略图并 base64。
+     *
+     * 注意：这张图**只用于让模型看懂画面**，模型只回参数（数字），
+     * 真正出图仍然用原始全分辨率照片在本机处理，所以这里压小不会影响成片画质。
+     * 1024px / 质量 92 比 768px 能多看清一层细节，请求体仍在 200KB 级别。
+     */
     private fun encodeBase64(bitmap: Bitmap): String {
-        val maxSide = 768
+        val maxSide = 1024
         val scale = maxSide.toFloat() / maxOf(bitmap.width, bitmap.height)
         val target = if (scale < 1f) {
             Bitmap.createScaledBitmap(
@@ -130,7 +136,7 @@ object GeminiRetoucher {
             bitmap
         }
         val bytes = ByteArrayOutputStream().use { out ->
-            target.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            target.compress(Bitmap.CompressFormat.JPEG, 92, out)
             out.toByteArray()
         }
         if (target !== bitmap) target.recycle()

@@ -17,8 +17,9 @@ object LutProcessor {
      * @param pixels   ARGB_8888 格式的像素数组（in-place 修改，保留原有 alpha）
      * @param lut      已解析的 3D LUT
      * @param strength LUT 强度 0f..1f，0 表示不处理
+     * @param count    只处理前 count 个像素（大图分条复用一个缓冲区时用）
      */
-    fun mapPixels(pixels: IntArray, lut: CubeLut, strength: Float) {
+    fun mapPixels(pixels: IntArray, lut: CubeLut, strength: Float, count: Int = pixels.size) {
         val amount = strength.coerceIn(0f, 1f)
         if (amount <= 0f) return
 
@@ -35,8 +36,9 @@ object LutProcessor {
         val bAxis = AxisMap(n, lut.domainMin[2], lut.domainMax[2])
 
         val inverseAmount = 1f - amount
+        val end = count.coerceIn(0, pixels.size)
 
-        for (index in pixels.indices) {
+        for (index in 0 until end) {
             val color = pixels[index]
             val srcR = (color shr 16) and 0xFF
             val srcG = (color shr 8) and 0xFF

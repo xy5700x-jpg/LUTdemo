@@ -13,12 +13,21 @@ object ColorGrader {
     /**
      * 就地应用全部基础调整。
      *
-     * @param pixels  ARGB_8888 像素数组
-     * @param width   图像宽度（暗角需要坐标）
-     * @param height  图像高度
-     * @param adj     调整参数，全部为中性值时直接返回
+     * @param pixels     ARGB_8888 像素数组
+     * @param width      图像宽度（暗角需要坐标）
+     * @param height     本次处理的像素行数（大图分条处理时等于条高）
+     * @param adj        调整参数，全部为中性值时直接返回
+     * @param yOffset    本段第一行在整图中的行号（分条处理用，暗角取全局坐标）
+     * @param fullHeight 整图高度（暗角归一化用）
      */
-    fun apply(pixels: IntArray, width: Int, height: Int, adj: Adjustments) {
+    fun apply(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        adj: Adjustments,
+        yOffset: Int = 0,
+        fullHeight: Int = height
+    ) {
         if (adj.isNeutral || width <= 0 || height <= 0) return
 
         // 亮度：-100..100 映射到 -80..80 的加性偏移
@@ -36,7 +45,7 @@ object ColorGrader {
 
         // 暗角：预先算好每列的水平距离平方，逐行再加垂直分量，避免每像素开方
         val halfWidth = width / 2f
-        val halfHeight = height / 2f
+        val halfHeight = fullHeight / 2f
         val dx2 = FloatArray(width)
         for (x in 0 until width) {
             val nx = (x + 0.5f - halfWidth) / halfWidth
@@ -46,7 +55,7 @@ object ColorGrader {
         val useVignette = vignetteAmount > 0f && width > 1 && height > 1
 
         for (y in 0 until height) {
-            val ny = (y + 0.5f - halfHeight) / halfHeight
+            val ny = ((y + yOffset) + 0.5f - halfHeight) / halfHeight
             val dy2 = ny * ny
             val rowStart = y * width
             for (x in 0 until width) {
