@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.LutDemo" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:statusBarColor">@android:color/white</item>
-        <item name="android:windowLightStatusBar">true</item>
+    <!-- 深色无 ActionBar：避免启动白闪，且与调色界面的纯黑底保持一致 -->
+    <style name="Theme.LutDemo" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#08080A</item>
+        <item name="android:navigationBarColor">#08080A</item>
+        <item name="android:windowBackground">#08080A</item>
+        <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>

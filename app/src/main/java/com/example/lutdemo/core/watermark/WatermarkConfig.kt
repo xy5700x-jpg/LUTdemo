@@ -15,10 +15,16 @@ enum class WatermarkMode {
     EXIF
 }
 
-/** 水印在画面中的位置 */
+/**
+ * 水印在画面中的位置（九宫格）。
+ *
+ * 枚举名参与预设 JSON 序列化，[CENTER] 等旧值必须保留，否则老预设会解析失败。
+ */
 @Serializable
 enum class WatermarkPosition {
-    TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, CENTER
+    TOP_LEFT, TOP_CENTER, TOP_RIGHT,
+    CENTER_LEFT, CENTER, CENTER_RIGHT,
+    BOTTOM_LEFT, BOTTOM_CENTER, BOTTOM_RIGHT
 }
 
 /**

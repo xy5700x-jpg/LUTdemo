@@ -13,8 +13,26 @@ data class LutPreview(
     val thumb: Bitmap?
 )
 
+/** 首页「最近编辑」条目（只存在内存里，重启后清空） */
+data class RecentEdit(
+    val uri: Uri,
+    val name: String,
+    val thumb: Bitmap?
+)
+
+/** AI 分析结果，用于结果卡片展示 */
+data class AiResult(
+    val scene: String,
+    val summary: String,
+    val lutName: String?,
+    val tags: List<String>
+)
+
+/** 当前显示哪一屏 */
+enum class EditorRoute { HOME, EDITOR }
+
 /**
- * Demo 页面的完整 UI 状态。
+ * 页面的完整 UI 状态。
  *
  * @param original  原图（预览尺寸，已按 EXIF 旋正）
  * @param processed 调色 + 水印后的预览图
@@ -22,22 +40,36 @@ data class LutPreview(
  * @param crashLog  上次崩溃堆栈（有值时弹窗展示，看过即清）
  */
 data class EditorUiState(
+    val route: EditorRoute = EditorRoute.HOME,
     val imageUri: Uri? = null,
+    val imageName: String = "未命名",
+    /** 原图像素宽（不是预览图宽） */
+    val imageWidth: Int = 0,
+    val imageHeight: Int = 0,
     val original: Bitmap? = null,
     val processed: Bitmap? = null,
     val exif: ExifInfo? = null,
     val params: EditParams = EditParams(),
     val lutPreviews: List<LutPreview> = emptyList(),
+    val recent: List<RecentEdit> = emptyList(),
     val isLoading: Boolean = false,
     val isExporting: Boolean = false,
     val aiLoading: Boolean = false,
+    val aiResult: AiResult? = null,
     val showAiKeyDialog: Boolean = false,
-    val aiSummary: String? = null,
     val crashLog: String? = null,
     /** 一次性提示消息（Snackbar），消费后置空 */
     val message: String? = null
 ) {
-    /** 当前 LUT 文件名，仅用于展示 */
-    val lutName: String?
-        get() = params.lutPath?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+    val hasImage: Boolean
+        get() = imageUri != null
+
+    /** 顶栏副标题：3936 × 2624 · 24MP */
+    val sizeText: String
+        get() = if (imageWidth > 0 && imageHeight > 0) {
+            val mp = imageWidth.toLong() * imageHeight / 1_000_000
+            "$imageWidth × $imageHeight · ${mp}MP"
+        } else {
+            "原图分辨率"
+        }
 }

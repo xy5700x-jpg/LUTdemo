@@ -3,6 +3,7 @@ package com.example.lutdemo.ui
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.lutdemo.CrashReporter
@@ -28,9 +29,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 /**
- * Demo 页面的 ViewModel。
+ * 页面 ViewModel。
  *
  * 职责：把 UI 事件翻译成 [ImageProcessManager] 调用，并维护可渲染的状态。
  * 参数变化 → 防抖 100ms → 后台重算预览，保证拖滑块时不卡顿也不排队。
@@ -69,6 +71,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    // ---------------------------------------------------------------- 页面切换
+
+    /** 首页 → 编辑器（没选图时也会进入，画布显示导入引导） */
+    fun openEditor() {
+        _state.update { it.copy(route = EditorRoute.EDITOR) }
+    }
+
+    /** 编辑器 → 首页（保留已加载的照片，再次进入无需重新解码） */
+    fun backHome() {
+        _state.update { it.copy(route = EditorRoute.HOME) }
+    }
+
     /** 重新生成内置风格缩略图（底图优先用当前照片） */
     private suspend fun refreshLutPreviews() {
         if (builtInLuts.isEmpty()) return
@@ -97,13 +111,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     previewSource = loaded.bitmap
                     exif = loaded.exif
                     sourceUri = uri
-                    _state.update {
-                        it.copy(
+                    val name = queryDisplayName(uri)
+                    val thumb = makeThumb(loaded.bitmap)
+                    _state.update { current ->
+                        current.copy(
+                            route = EditorRoute.EDITOR,
                             imageUri = uri,
+                            imageName = name,
+                            imageWidth = loaded.fullWidth,
+                            imageHeight = loaded.fullHeight,
                             original = loaded.bitmap,
                             processed = null,
                             exif = loaded.exif,
-                            isLoading = false
+                            isLoading = false,
+                            recent = (listOf(RecentEdit(uri, name, thumb)) + current.recent)
+                                .distinctBy { it.uri }
+                                .take(MAX_RECENT)
                         )
                     }
                     renderPreview(_state.value.params)
@@ -114,6 +137,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         it.copy(isLoading = false, message = "图片加载失败：${error.message}")
                     }
                 }
+        }
+    }
+
+    /** 首页点「最近编辑」里的缩略图：直接重新加载那张图 */
+    fun openRecent(item: RecentEdit) {
+        if (item.uri == sourceUri) {
+            openEditor()
+        } else {
+            onImageSelected(item.uri)
         }
     }
 
@@ -130,6 +162,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             message = "已加载 LUT：${imported.name}（${imported.lut.size}³）"
                         )
                     }
+                    refreshLutPreviews()
                 }
                 .onFailure { error ->
                     _state.update {
@@ -139,7 +172,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** 移除当前 LUT */
+    /** 移除当前 LUT（胶片条第一格「原图」） */
     fun clearLut() {
         _state.update { it.copy(params = it.params.copy(lutPath = null, lutStrength = 1f)) }
     }
@@ -178,6 +211,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(showAiKeyDialog = false) }
     }
 
+    /** 首页「AI Key 设置」入口：打开弹窗修改 Key */
+    fun showAiKeyDialog() {
+        _state.update { it.copy(showAiKeyDialog = true) }
+    }
+
     /** 真正调用 Gemini 并把结果套到参数上 */
     private fun runAiRetouch() {
         val source = previewSource ?: return
@@ -187,17 +225,26 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             runCatching { GeminiRetoucher.analyze(key, source) }
                 .onSuccess { suggestion ->
                     val matched = builtInLuts.firstOrNull { it.preset.id == suggestion.lutId }
+                    val adj = suggestion.adjustments
                     _state.update { current ->
                         current.copy(
                             aiLoading = false,
-                            aiSummary = buildString {
-                                append(suggestion.summary)
-                                if (suggestion.scene.isNotBlank()) append("（").append(suggestion.scene).append("）")
-                            },
+                            aiResult = AiResult(
+                                scene = suggestion.scene.ifBlank { "自动识别" },
+                                summary = suggestion.summary,
+                                lutName = matched?.preset?.name,
+                                tags = buildList {
+                                    matched?.preset?.name?.let { add("LUT · $it") }
+                                    add("亮度 ${signed(adj.brightness)}")
+                                    add("对比度 ${signed(adj.contrast)}")
+                                    add("色温 ${signed(adj.temperature)}")
+                                    if (adj.vignette > 0f) add("暗角 ${adj.vignette.toInt()}")
+                                }
+                            ),
                             params = current.params.copy(
                                 lutPath = matched?.path ?: current.params.lutPath,
                                 lutStrength = if (matched != null) 0.9f else current.params.lutStrength,
-                                adjustments = suggestion.adjustments
+                                adjustments = adj
                             )
                         )
                     }
@@ -239,9 +286,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** 重置所有参数（含 LUT 与水印） */
-    fun resetParams() {
-        _state.update { it.copy(params = EditParams()) }
+    /** 重置调色与水印（保留当前 LUT） */
+    fun resetAdjustments() {
+        _state.update {
+            it.copy(
+                params = it.params.copy(
+                    adjustments = Adjustments(),
+                    watermark = it.params.watermark.copy(mode = com.example.lutdemo.core.watermark.WatermarkMode.NONE)
+                )
+            )
+        }
     }
 
     // ---------------------------------------------------------------- 预设
@@ -289,7 +343,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             _state.update { it.copy(isExporting = true) }
             runCatching { manager.export(uri, params, exifInfo, format, quality, keepExif) }
                 .onSuccess { result ->
-                    postMessage("已保存：Pictures/LUTDemo/${result.displayName}")
+                    postMessage("已保存到相册 · ${result.displayName}")
                 }
                 .onFailure { error ->
                     postMessage("导出失败：${error.message}")
@@ -316,5 +370,33 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun postMessage(text: String) {
         _state.update { it.copy(message = text) }
+    }
+
+    /** 查询相册 Uri 的文件名 */
+    private fun queryDisplayName(uri: Uri): String = runCatching {
+        getApplication<Application>().contentResolver
+            .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    }.getOrNull() ?: "IMG_${System.currentTimeMillis()}.jpg"
+
+    /** 正方形小缩略图，供首页「最近编辑」网格使用（只占几百 KB 内存） */
+    private fun makeThumb(source: Bitmap): Bitmap? = runCatching {
+        val side = minOf(source.width, source.height)
+        val x = (source.width - side) / 2
+        val y = (source.height - side) / 2
+        Bitmap.createBitmap(source, x, y, side, side)
+            .let { Bitmap.createScaledBitmap(it, THUMB_SIZE, THUMB_SIZE, true) }
+    }.getOrNull()
+
+    /** 带正负号的数值文本，例如 +12 / -4 */
+    private fun signed(value: Float): String =
+        String.format(Locale.US, "%s%d", if (value >= 0) "+" else "", value.toInt())
+
+    private companion object {
+        /** 首页最多显示几条最近记录 */
+        const val MAX_RECENT = 8
+
+        /** 最近编辑缩略图边长 */
+        const val THUMB_SIZE = 240
     }
 }

@@ -57,25 +57,37 @@ object WatermarkRenderer {
         }
 
         val metrics = paint.fontMetrics
+        // 九宫格：先定水平对齐方式，再定垂直对齐方式
         val x = when (config.position) {
-            WatermarkPosition.TOP_LEFT, WatermarkPosition.BOTTOM_LEFT -> {
+            WatermarkPosition.TOP_LEFT,
+            WatermarkPosition.CENTER_LEFT,
+            WatermarkPosition.BOTTOM_LEFT -> {
                 paint.textAlign = Paint.Align.LEFT
                 margin
             }
-            WatermarkPosition.TOP_RIGHT, WatermarkPosition.BOTTOM_RIGHT -> {
+
+            WatermarkPosition.TOP_RIGHT,
+            WatermarkPosition.CENTER_RIGHT,
+            WatermarkPosition.BOTTOM_RIGHT -> {
                 paint.textAlign = Paint.Align.RIGHT
                 target.width - margin
             }
-            WatermarkPosition.CENTER -> {
+
+            else -> {
                 paint.textAlign = Paint.Align.CENTER
                 target.width / 2f
             }
         }
         val y = when (config.position) {
-            WatermarkPosition.TOP_LEFT, WatermarkPosition.TOP_RIGHT -> margin - metrics.ascent
-            WatermarkPosition.BOTTOM_LEFT, WatermarkPosition.BOTTOM_RIGHT ->
-                target.height - margin - metrics.descent
-            WatermarkPosition.CENTER -> target.height / 2f - (metrics.ascent + metrics.descent) / 2f
+            WatermarkPosition.TOP_LEFT,
+            WatermarkPosition.TOP_CENTER,
+            WatermarkPosition.TOP_RIGHT -> margin - metrics.ascent
+
+            WatermarkPosition.BOTTOM_LEFT,
+            WatermarkPosition.BOTTOM_CENTER,
+            WatermarkPosition.BOTTOM_RIGHT -> target.height - margin - metrics.descent
+
+            else -> target.height / 2f - (metrics.ascent + metrics.descent) / 2f
         }
 
         Canvas(target).drawText(text, x, y, paint)

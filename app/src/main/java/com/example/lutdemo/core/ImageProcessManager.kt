@@ -43,8 +43,18 @@ class ImageProcessManager(private val context: Context) {
         private const val BAND_PIXELS = 2_000_000
     }
 
-    /** 加载结果：编辑用的预览位图 + EXIF */
-    data class LoadedImage(val bitmap: Bitmap, val exif: ExifInfo)
+    /**
+     * 加载结果：编辑用的预览位图 + EXIF。
+     *
+     * @param fullWidth  原图像素宽（预览图是缩小过的，界面上要展示真实尺寸）
+     * @param fullHeight 原图像素高
+     */
+    data class LoadedImage(
+        val bitmap: Bitmap,
+        val exif: ExifInfo,
+        val fullWidth: Int = 0,
+        val fullHeight: Int = 0
+    )
 
     /** 导入结果：LUT 已落盘到私有目录，后续只依赖 [path] */
     data class ImportedLut(val path: String, val name: String, val lut: CubeLut)
@@ -135,9 +145,15 @@ class ImageProcessManager(private val context: Context) {
      */
     suspend fun loadForEditing(uri: Uri): LoadedImage = withContext(Dispatchers.IO) {
         val exif = ExifReader.read(context, uri)
+        val bounds = BitmapLoader.decodeBounds(context.contentResolver, uri)
         val bitmap = BitmapLoader.decode(context.contentResolver, uri, PREVIEW_MAX_SIZE)
             ?: throw IOException("无法解码该图片（仅支持 JPG / PNG）")
-        LoadedImage(bitmap, exif)
+        LoadedImage(
+            bitmap = bitmap,
+            exif = exif,
+            fullWidth = bounds?.first ?: bitmap.width,
+            fullHeight = bounds?.second ?: bitmap.height
+        )
     }
 
     /**
