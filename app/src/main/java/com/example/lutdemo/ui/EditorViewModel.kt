@@ -11,6 +11,7 @@ import com.example.lutdemo.core.ExifInfo
 import com.example.lutdemo.core.ImageProcessManager
 import com.example.lutdemo.core.ai.AiKeyStore
 import com.example.lutdemo.core.ai.GeminiRetoucher
+import com.example.lutdemo.core.analyze.PhotoAnalyzer
 import com.example.lutdemo.core.export.ImageExporter
 import com.example.lutdemo.core.params.Adjustments
 import com.example.lutdemo.core.params.EditParams
@@ -136,6 +137,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             // 换图后清掉上一次的 AI 结果与加载态
                             aiLoading = false,
                             aiResult = null,
+                            // 旧图的体检评分与分析态一并清掉
+                            analyzing = false,
+                            photoScore = null,
                             recent = (listOf(RecentEdit(uri, name, thumb)) + current.recent)
                                 .distinctBy { it.uri }
                                 .take(MAX_RECENT)
@@ -310,6 +314,49 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     watermark = it.params.watermark.copy(mode = com.example.lutdemo.core.watermark.WatermarkMode.NONE)
                 )
             )
+        }
+    }
+
+    // ---------------------------------------------------------------- 传统算法分析
+
+    /** 一键自动增强：分析原片并直接套用一套保守的建议参数（保留当前 LUT 与水印） */
+    fun autoEnhance() {
+        val source = previewSource ?: run {
+            postMessage("请先选择一张图片")
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(analyzing = true) }
+            val result = withContext(Dispatchers.Default) {
+                runCatching { PhotoAnalyzer.analyze(source) }.getOrNull()
+            }
+            _state.update { current ->
+                result?.let {
+                    current.copy(
+                        analyzing = false,
+                        photoScore = it.score,
+                        params = current.params.copy(adjustments = it.suggested)
+                    )
+                } ?: current.copy(analyzing = false, message = "分析失败：图片无法读取")
+            }
+        }
+    }
+
+    /** 照片体检：只出评分与弱项提示，不改当前参数 */
+    fun analyzePhoto() {
+        val source = previewSource ?: run {
+            postMessage("请先选择一张图片")
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(analyzing = true) }
+            val result = withContext(Dispatchers.Default) {
+                runCatching { PhotoAnalyzer.analyze(source) }.getOrNull()
+            }
+            _state.update { current ->
+                result?.let { current.copy(analyzing = false, photoScore = it.score) }
+                    ?: current.copy(analyzing = false, message = "分析失败：图片无法读取")
+            }
         }
     }
 
