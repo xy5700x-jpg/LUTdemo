@@ -107,6 +107,12 @@ class ImageProcessManager(private val context: Context) {
         }
     }
 
+    /** 生成「原图」格用的未调色正方形缩略图（不套任何 LUT） */
+    suspend fun originalThumbnail(source: Bitmap, sizePx: Int): Bitmap? =
+        withContext(Dispatchers.Default) {
+            runCatching { centerSquare(source, sizePx) }.getOrNull()
+        }
+
     /** 居中裁正方形并缩放，用于缩略图 */
     private fun centerSquare(source: Bitmap, sizePx: Int): Bitmap {
         val side = minOf(source.width, source.height)
