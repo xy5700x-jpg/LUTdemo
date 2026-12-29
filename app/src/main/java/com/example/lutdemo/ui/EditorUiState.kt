@@ -3,6 +3,7 @@ package com.example.lutdemo.ui
 import android.graphics.Bitmap
 import android.net.Uri
 import com.example.lutdemo.core.ExifInfo
+import com.example.lutdemo.core.analyze.PhotoScore
 import com.example.lutdemo.core.params.EditParams
 
 /** 一个内置风格的预览（缩略图已套好该风格） */
@@ -58,6 +59,10 @@ data class EditorUiState(
     val isExporting: Boolean = false,
     val aiLoading: Boolean = false,
     val aiResult: AiResult? = null,
+    /** 照片体检评分（传统算法分析，未出结果时为 null） */
+    val photoScore: PhotoScore? = null,
+    /** 体检 / 一键增强分析进行中 */
+    val analyzing: Boolean = false,
     val showAiKeyDialog: Boolean = false,
     val crashLog: String? = null,
     /** 一次性提示消息（Snackbar），消费后置空 */
