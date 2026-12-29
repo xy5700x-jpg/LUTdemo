@@ -27,7 +27,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * 「调色」面板：6 个基础参数 + LUT 强度，外加一键增强 / 体检评分 / 预设存取入口。
+ * 「调色」面板：基础调色滑块 + LUT 强度，外加一键增强 / 体检评分 / 预设存取入口。
  *
  * 参数值变化不会立刻触发重渲染，由 ViewModel 做 100ms 防抖后再算。
  */
@@ -101,6 +101,34 @@ fun AdjustPanel(
             range = -100f..100f,
             valueText = adjustments.contrast.roundToInt().toString(),
             onChange = { onChange(adjustments.copy(contrast = it)) }
+        )
+        SliderRow(
+            label = "高光",
+            value = adjustments.highlights,
+            range = -100f..100f,
+            valueText = adjustments.highlights.roundToInt().toString(),
+            onChange = { onChange(adjustments.copy(highlights = it)) }
+        )
+        SliderRow(
+            label = "阴影",
+            value = adjustments.shadows,
+            range = -100f..100f,
+            valueText = adjustments.shadows.roundToInt().toString(),
+            onChange = { onChange(adjustments.copy(shadows = it)) }
+        )
+        SliderRow(
+            label = "白色色阶",
+            value = adjustments.whites,
+            range = -100f..100f,
+            valueText = adjustments.whites.roundToInt().toString(),
+            onChange = { onChange(adjustments.copy(whites = it)) }
+        )
+        SliderRow(
+            label = "黑色色阶",
+            value = adjustments.blacks,
+            range = -100f..100f,
+            valueText = adjustments.blacks.roundToInt().toString(),
+            onChange = { onChange(adjustments.copy(blacks = it)) }
         )
         SliderRow(
             label = "饱和度",
