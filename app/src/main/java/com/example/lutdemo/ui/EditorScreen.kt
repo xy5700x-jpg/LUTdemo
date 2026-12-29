@@ -1,5 +1,6 @@
 package com.example.lutdemo.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -86,6 +87,9 @@ fun EditorScreen(
     var showExport by remember { mutableStateOf(false) }
     var showOriginal by remember { mutableStateOf(false) }
 
+    // 系统返回键：编辑器 → 首页（而不是直接退出 App）；导出抽屉打开时先关抽屉
+    BackHandler(enabled = !showExport) { viewModel.backHome() }
+
     // AI 出结果后自动切到 AI 页看说明
     LaunchedEffect(state.aiResult) {
         if (state.aiResult != null) tab = 2
@@ -112,6 +116,7 @@ fun EditorScreen(
         Spacer(Modifier.height(4.dp))
         LutStrip(
             previews = state.lutPreviews,
+            originalThumb = state.originalThumb,
             selectedPath = state.params.lutPath,
             onSelect = { preview ->
                 if (preview == null) viewModel.clearLut() else viewModel.applyLut(preview.path)
