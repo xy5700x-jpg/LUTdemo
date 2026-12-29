@@ -146,11 +146,7 @@ fun HomeScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CapabilityChip("7 款内置胶片风格")
             CapabilityChip("EXIF 参数水印")
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CapabilityChip("AI 一键修图")
-            CapabilityChip("导出保留原图分辨率")
         }
 
         Spacer(Modifier.height(26.dp))
