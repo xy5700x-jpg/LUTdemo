@@ -1,5 +1,6 @@
 package com.example.lutdemo.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -81,6 +82,10 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
         )
     }
     val launchLutPicker: () -> Unit = { pickLut.launch(arrayOf("*/*")) }
+
+    // 弹窗打开时系统返回键先关弹窗，不直接退出
+    BackHandler(enabled = state.showAiKeyDialog) { viewModel.dismissAiKeyDialog() }
+    BackHandler(enabled = state.crashLog != null) { viewModel.consumeCrashLog() }
 
     Box(
         modifier = Modifier
@@ -187,8 +192,8 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "到 aistudio.google.com 免费申请一个 Key。填一次即长期保存在本机，" +
-                            "只用于把你选中的这张照片发给 Gemini 分析，不上传别的数据。",
+                        text = "到 aistudio.google.com 免费申请一个 Key。填一次即长期保存在本机，"
+                            + "只用于把你选中的这张照片发给 Gemini 分析，不上传别的数据。",
                         fontSize = 11.5.sp,
                         lineHeight = 17.sp,
                         color = Ld.Dim
