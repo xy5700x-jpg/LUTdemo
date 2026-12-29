@@ -83,7 +83,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(route = EditorRoute.HOME) }
     }
 
-    /** 重新生成内置风格缩略图（底图优先用当前照片） */
+    /** 重新生成内置风格缩略图（底图优先用当前照片）；原图格用未调色底图 */
     private suspend fun refreshLutPreviews() {
         if (builtInLuts.isEmpty()) return
         val thumbs = runCatching {
@@ -92,7 +92,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val previews = builtInLuts.mapIndexed { index, item ->
             LutPreview(item.preset.id, item.preset.name, item.path, thumbs.getOrNull(index))
         }
-        _state.update { it.copy(lutPreviews = previews) }
+        val original = previewSource?.let { manager.originalThumbnail(it, 160) }
+        val oldOriginal = _state.value.originalThumb
+        _state.update { it.copy(lutPreviews = previews, originalThumb = original) }
+        recycle(oldOriginal)
     }
 
     /** 点选内置风格 */
@@ -108,11 +111,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             _state.update { it.copy(isLoading = true) }
             runCatching { manager.loadForEditing(uri) }
                 .onSuccess { loaded ->
+                    val oldSource = previewSource
+                    val oldState = _state.value
                     previewSource = loaded.bitmap
                     exif = loaded.exif
                     sourceUri = uri
                     val name = queryDisplayName(uri)
                     val thumb = makeThumb(loaded.bitmap)
+                    // 回收上一张图的预览位图（原图格缩略图与效果图）
+                    recycle(oldSource)
+                    recycle(oldState.processed)
+                    recycle(oldState.originalThumb)
                     _state.update { current ->
                         current.copy(
                             route = EditorRoute.EDITOR,
@@ -124,6 +133,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             processed = null,
                             exif = loaded.exif,
                             isLoading = false,
+                            // 换图后清掉上一次的 AI 结果与加载态
+                            aiLoading = false,
+                            aiResult = null,
                             recent = (listOf(RecentEdit(uri, name, thumb)) + current.recent)
                                 .distinctBy { it.uri }
                                 .take(MAX_RECENT)
@@ -158,6 +170,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     _state.update {
                         it.copy(
                             isLoading = false,
+                            // 外部 LUT 换入后，之前的 AI 推荐结果已失效
+                            aiLoading = false,
+                            aiResult = null,
                             params = it.params.copy(lutPath = imported.path, lutStrength = 1f),
                             message = "已加载 LUT：${imported.name}（${imported.lut.size}³）"
                         )
@@ -354,13 +369,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     // ---------------------------------------------------------------- 内部
 
-    /** 用当前参数重算预览图；被取消时丢弃结果 */
+    /** 用当前参数重算预览图；被取消时丢弃结果；旧效果图回收 */
     private suspend fun renderPreview(params: EditParams) {
         val source = previewSource ?: return
         val rendered = runCatching { manager.renderPreview(source, params, exif) }.getOrNull()
             ?: return
         currentCoroutineContext().ensureActive()
+        val oldProcessed = _state.value.processed
         _state.update { it.copy(processed = rendered) }
+        if (oldProcessed != null && oldProcessed != rendered) recycle(oldProcessed)
+    }
+
+    /** 安全回收位图（已回收 / 异常都忽略） */
+    private fun recycle(bitmap: Bitmap?) {
+        runCatching { bitmap?.takeIf { !it.isRecycled }?.recycle() }
     }
 
     /** 一次性消息：UI 展示后调用 [consumeMessage] 清除 */
