@@ -427,10 +427,16 @@ private fun EditorSheet(
                         adjustments = state.params.adjustments,
                         hasLut = state.params.lutPath != null,
                         lutStrength = state.params.lutStrength,
+                        score = state.photoScore,
+                        analyzing = state.analyzing,
                         onChange = { updated -> viewModel.updateAdjustments { updated } },
                         onStrength = viewModel::setLutStrength,
                         onReset = viewModel::resetAdjustments,
-                        onImportLut = onImportLut
+                        onImportLut = onImportLut,
+                        onAutoEnhance = viewModel::autoEnhance,
+                        onAnalyze = viewModel::analyzePhoto,
+                        onSavePreset = viewModel::savePreset,
+                        onLoadPreset = viewModel::loadPreset
                     )
 
                     1 -> WatermarkPanel(
