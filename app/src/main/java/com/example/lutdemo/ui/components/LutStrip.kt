@@ -51,6 +51,7 @@ import com.example.lutdemo.ui.theme.Ld
 @Composable
 fun LutStrip(
     previews: List<LutPreview>,
+    originalThumb: android.graphics.Bitmap?,
     selectedPath: String?,
     onSelect: (LutPreview?) -> Unit,
     modifier: Modifier = Modifier
@@ -63,7 +64,7 @@ fun LutStrip(
         item(key = "original") {
             LutThumb(
                 name = "原图",
-                bitmap = previews.firstOrNull()?.thumb,
+                bitmap = originalThumb,
                 selected = selectedPath == null,
                 onClick = { onSelect(null) }
             )
