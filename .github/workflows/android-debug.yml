@@ -2,7 +2,7 @@ name: Android Debug Build
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, trae/agent-JPZjua ]
   pull_request:
     branches: [ main ]
   # 允许在 Actions 页面手动点「Run workflow」重新打包
