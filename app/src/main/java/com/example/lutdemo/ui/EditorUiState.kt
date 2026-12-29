@@ -51,6 +51,8 @@ data class EditorUiState(
     val exif: ExifInfo? = null,
     val params: EditParams = EditParams(),
     val lutPreviews: List<LutPreview> = emptyList(),
+    /** 胶片条「原图」格用的未调色底图缩略图 */
+    val originalThumb: Bitmap? = null,
     val recent: List<RecentEdit> = emptyList(),
     val isLoading: Boolean = false,
     val isExporting: Boolean = false,
