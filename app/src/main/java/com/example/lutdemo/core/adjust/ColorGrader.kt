@@ -5,7 +5,7 @@ import com.example.lutdemo.core.params.Adjustments
 /**
  * 调色管线：LUT 之后的逐像素调整。
  *
- * 处理顺序（与需求一致）：亮度 → 对比度 → 饱和度 → 色温 → 色调 → 暗角。
+ * 处理顺序：亮度 → 对比度 → 高光/阴影/白场/黑场 → 饱和度 → 色温 → 色调 → 暗角。
  * 直接在像素数组上就地运算，单次遍历完成，不产生中间 Bitmap。
  */
 object ColorGrader {
@@ -43,6 +43,16 @@ object ColorGrader {
         // 暗角：0..100 映射到 0..0.9 的最大压暗比例
         val vignetteAmount = adj.vignette.coerceIn(0f, 100f) / 100f * 0.9f
 
+        // 高光 / 阴影 / 白场 / 黑场：分区亮度调整，幅度保守
+        val highlightsOffset = adj.highlights / 100f * 40f
+        val shadowsOffset = adj.shadows / 100f * 40f
+        val whitesOffset = adj.whites / 100f * 30f
+        val blacksOffset = adj.blacks / 100f * 30f
+        val useHighlights = highlightsOffset != 0f
+        val useShadows = shadowsOffset != 0f
+        val useWhites = whitesOffset != 0f
+        val useBlacks = blacksOffset != 0f
+
         // 暗角：预先算好每列的水平距离平方，逐行再加垂直分量，避免每像素开方
         val halfWidth = width / 2f
         val halfHeight = fullHeight / 2f
@@ -76,6 +86,24 @@ object ColorGrader {
                     r = (r - 128f) * contrastFactor + 128f
                     g = (g - 128f) * contrastFactor + 128f
                     b = (b - 128f) * contrastFactor + 128f
+                }
+                // 2.5) 高光 / 阴影 / 白场 / 黑场（按亮度平滑分区，避免硬边界断层）
+                val lum = 0.2126f * r + 0.7152f * g + 0.0722f * b
+                if (useHighlights) {
+                    val w = smoothstep(128f, 230f, lum)
+                    r += highlightsOffset * w; g += highlightsOffset * w; b += highlightsOffset * w
+                }
+                if (useShadows) {
+                    val w = smoothstep(128f, 25f, lum)
+                    r += shadowsOffset * w; g += shadowsOffset * w; b += shadowsOffset * w
+                }
+                if (useWhites) {
+                    val w = smoothstep(200f, 255f, lum)
+                    r += whitesOffset * w; g += whitesOffset * w; b += whitesOffset * w
+                }
+                if (useBlacks) {
+                    val w = smoothstep(55f, 0f, lum)
+                    r += blacksOffset * w; g += blacksOffset * w; b += blacksOffset * w
                 }
                 // 3) 饱和度
                 if (saturationFactor != 1f) {
@@ -117,5 +145,11 @@ object ColorGrader {
         value <= 0f -> 0
         value >= 255f -> 255
         else -> (value + 0.5f).toInt()
+    }
+
+    /** Hermite 平滑阶跃；edge0 > edge1 时方向反转，用于暗部权重 */
+    private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+        val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
     }
 }
