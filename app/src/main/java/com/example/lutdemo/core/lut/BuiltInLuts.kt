@@ -17,13 +17,13 @@ object BuiltInLuts {
     )
 
     val ALL: List<Preset> = listOf(
-        Preset("teal_orange", "电影青橙", "luts/teal_orange.cube"),
-        Preset("portra_warm", "人像暖肤", "luts/portra_warm.cube"),
-        Preset("fuji_classic", "富士经典", "luts/fuji_classic.cube"),
-        Preset("cinematic_blue", "冷调夜蓝", "luts/cinematic_blue.cube"),
-        Preset("bright_airy", "通透日系", "luts/bright_airy.cube"),
-        Preset("bw_contrast", "高反差黑白", "luts/bw_contrast.cube"),
-        Preset("sample_warm", "暖调示例", "luts/sample_warm.cube")
+        Preset("teal_orange", "青橙", "luts/teal_orange.cube"),
+        Preset("portra_warm", "暖调", "luts/portra_warm.cube"),
+        Preset("fuji_classic", "富士", "luts/fuji_classic.cube"),
+        Preset("cinematic_blue", "电影蓝", "luts/cinematic_blue.cube"),
+        Preset("bright_airy", "通透", "luts/bright_airy.cube"),
+        Preset("bw_contrast", "黑白", "luts/bw_contrast.cube"),
+        Preset("sample_warm", "暖阳", "luts/sample_warm.cube")
     )
 
     /** 按 id 查（AI 返回的 lut 字段用它映射） */
