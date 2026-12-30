@@ -8,16 +8,25 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,37 +36,78 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.lutdemo.core.lut.BuiltInLuts
 import com.example.lutdemo.ui.LutPreview
 
 /**
- * 内置风格画廊：横向滚动的缩略图，每张缩略图已经套好对应 LUT，
- * 点一下就应用，第一个「原图」用于取消。
+ * 内置风格画廊：按分类筛选 + 四列网格缩略图，每张缩略图已经套好对应 LUT。
+ * 第一格固定为「原图」，用于取消 LUT。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LutGallery(
     previews: List<LutPreview>,
     selectedPath: String?,
     onSelect: (LutPreview) -> Unit,
     onClear: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    originalThumb: android.graphics.Bitmap? = null
 ) {
-    Row(
-        modifier = modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    var selectedGroup by rememberSaveable { mutableStateOf<String?>(null) }
+    val groups = remember(previews) {
+        val present = previews.map { it.group }.filter { it.isNotBlank() }.distinct()
+        val known = BuiltInLuts.GROUPS.filter { it in present }
+        (known + present.filterNot { it in known }).distinct()
+    }
+    // 列表刷新后所选分类可能已不存在，此时回退到「全部」
+    val activeGroup = selectedGroup?.takeIf { it in groups }
+    val visible = if (activeGroup == null) previews else previews.filter { it.group == activeGroup }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        LutThumb(
-            title = "原图",
-            bitmap = previews.firstOrNull()?.thumb,
-            selected = selectedPath == null,
-            onClick = onClear
-        )
-        previews.forEach { preview ->
+        if (groups.size > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = activeGroup == null,
+                    onClick = { selectedGroup = null },
+                    label = { Text("全部") }
+                )
+                groups.forEach { group ->
+                    FilterChip(
+                        selected = activeGroup == group,
+                        onClick = { selectedGroup = group },
+                        label = { Text(group) }
+                    )
+                }
+            }
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            maxItemsInEachRow = 4
+        ) {
             LutThumb(
-                title = preview.name,
-                bitmap = preview.thumb,
-                selected = preview.path == selectedPath,
-                onClick = { onSelect(preview) }
+                title = "原图",
+                bitmap = originalThumb,
+                selected = selectedPath == null,
+                onClick = onClear
             )
+            visible.forEach { preview ->
+                LutThumb(
+                    title = preview.name,
+                    bitmap = preview.thumb,
+                    selected = preview.path == selectedPath,
+                    onClick = { onSelect(preview) }
+                )
+            }
         }
     }
 }
@@ -72,13 +122,13 @@ private fun LutThumb(
 ) {
     Column(
         modifier = Modifier
-            .width(72.dp)
+            .width(68.dp)
             .clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
             modifier = Modifier
-                .size(64.dp)
+                .size(62.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(Color(0xFF1B1F24))
                 .border(

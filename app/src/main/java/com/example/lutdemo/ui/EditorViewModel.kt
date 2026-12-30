@@ -156,13 +156,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     /** 重新生成内置风格缩略图（底图优先用当前照片） */
     private suspend fun refreshLutPreviews() {
         if (builtInLuts.isEmpty()) return
+        val source = previewSource
         val thumbs = runCatching {
-            manager.lutThumbnails(builtInLuts.map { it.lut }, 160, previewSource)
+            manager.lutThumbnails(builtInLuts.map { it.lut }, 160, source)
         }.getOrNull() ?: return
+        val originalThumb = runCatching { manager.originalThumbnail(source, 160) }.getOrNull()
         val previews = builtInLuts.mapIndexed { index, item ->
-            LutPreview(item.preset.id, item.preset.name, item.path, thumbs.getOrNull(index))
+            LutPreview(
+                id = item.preset.id,
+                name = item.preset.name,
+                path = item.path,
+                thumb = thumbs.getOrNull(index),
+                group = item.preset.group,
+                subtitle = item.preset.subtitle
+            )
         }
-        _state.update { it.copy(lutPreviews = previews) }
+        _state.update { it.copy(lutPreviews = previews, lutOriginalThumb = originalThumb) }
     }
 
     // ---------------------------------------------------------------- 参数与历史

@@ -12,7 +12,7 @@
 
 | 工具分页 | 功能 | 参考同类 App |
 | --- | --- | --- |
-| 预设 | 8 个内置风格配方（LUT + 光效 + 曲线 + 分级 + 颗粒 的完整组合）；**参考图追色**；**命名快照**（套用 / 批量套用 / 删除）；当前参数保存 / 载入；预设 JSON 与 **zip 分享包**（含 LUT）通过 SAF 导出 / 导入 | Lightroom 预设 / 版本、VSCO 滤镜、像素蛋糕追色 |
+| 预设 | 14 个内置风格配方（LUT + 光效 + 曲线 + 分级 + 颗粒 的完整组合）；**参考图追色**；**命名快照**（套用 / 批量套用 / 删除）；当前参数保存 / 载入；预设 JSON 与 **zip 分享包**（含 LUT）通过 SAF 导出 / 导入 | Lightroom 预设 / 版本、VSCO 滤镜、像素蛋糕追色 |
 | 光效 | 曝光（±2 EV）、对比度、高光、阴影、白色色阶、黑色色阶、亮度 | Lightroom「光线」 |
 | 曲线 | RGB 总曲线 + 独立红 / 绿 / 蓝通道，最多 8 个控制点，单调三次 Hermite 插值，可拖动、点空白加点、背景带亮度直方图 | Lightroom「色调曲线」 |
 | 颜色 | 色温、色调、自然饱和度、饱和度；**白平衡吸管**（点画面中性灰自动反推色温 / 色调） | Lightroom「颜色 / 白平衡」 |
@@ -25,7 +25,7 @@
 | 画框 | 留白画框（白 / 米 / 黑 / 棕，宽度可调）+ 底部 EXIF 参数文字（模板、字号、颜色、留白高度） | 拍立得边框、作品集留白 |
 | 裁剪 | 交互式裁剪框（拖四角 / 整体移动 / 三分线 / 比例 1:1、4:5、3:2、16:9、原图）、拉直 -45°..45°（自动放大不露黑角）、水平 / 垂直透视矫正、旋转 90°、水平 / 垂直翻转 | Snapseed 透视、Lightroom 裁剪 / 几何 |
 | 修复 | 本地克隆修复笔：点按污点自动从 2.6 倍半径外取样并羽化覆盖，可撤销 / 清空 | Snapseed 修复、Lightroom 移除（本地版） |
-| LUT | 7 个内置风格（带缩略图预览）、LUT 强度、导入 .cube | 3D LUT 工具 |
+| LUT | **29 个内置风格**（胶片 / 电影 / 日系 / 氛围 / 黑白 五类，分类筛选 + 当前照片缩略图）、LUT 强度、导入 .cube | 3D LUT 工具、VSCO 滤镜 |
 | 水印 | 自定义文字 / EXIF 模板，颜色、透明度、字号、边距、位置（左上 / 右上 / 左下 / 右下 / 居中） | Snapseed 文字、Dazz 日期水印 |
 
 预览与导出：
@@ -107,23 +107,96 @@
 | 高反差黑白 | 去色 · 强反差 · 粗颗粒 | bw_contrast |
 | 复古港风 | 褪色黑位 · 青影暖光 | sample_warm |
 | 莫兰迪 | 低饱和 · 低对比 · 静谧 | 无 |
+| 金色年代 | 柯达金暖调 · 褪色怀旧 | kodak_gold |
+| 霓虹夜行 | 蓝紫阴影 · 洋红高光 | neon_night |
+| 沙丘 | 暖沙褐 · 低饱和去蓝 | dune_sand |
+| 镰仓夏日 | 青蓝海风 · 明亮低饱和 | seaside_blue |
+| 银盐纪实 | 硒调黑白 · 粗颗粒强反差 | bw_selenium |
+| 梅子奶油 | 粉紫柔光 · 奶油高光 | plum_cream |
 
 配方定义在 `core/params/Recipes.kt`，每个配方都是完整的 `EditParams`（可再次序列化为预设）。
-应用配方时会保留当前的**水印**与**旋转 / 翻转**设置。
+应用配方时会保留当前的**水印**、**裁剪 / 几何**与**修复 / 局部蒙版**设置。
 
-## 6. 放入 CUBE LUT 文件
+## 6. 内置 LUT 与自定义 LUT
 
-有两种方式：
+### 内置风格（29 个，按 5 类）
 
-**方式 A：内置 assets**
+所有内置风格都由 `tools/generate_luts.py` 生成：在 **OKLab 感知均匀色彩空间**里依次做
+白平衡 → 分色相带 HSL（肤色 / 绿植 / 蓝天可单独调整，带色度门限避免灰区被误伤）→
+整体饱和度（高光滚降去饱和）→ 单调三次曲线 + 黑位抬升 / 高光褪色 →
+阴影 / 高光分离染色（权重随亮度平滑变化，纯黑纯白不被染色）→ 色域映射（超界只收缩彩度，不硬裁剪）。
+黑白风格改用通道混合器 + 曲线 + 纸基染色（硒调 / 蓝晒等）。
+目标是让肤色、高光与暗部的过渡贴近真实胶片 / 电影调色，而不是把整张图染一层颜色。
 
+**胶片（9 个）**
+
+| 名称 | 风格说明 | 文件 |
+| --- | --- | --- |
+| 富士经典 | Classic Chrome · 冷影低饱和 | `fuji_classic.cube` |
+| 人像暖肤 | Kodak Portra · 柔和暖肤 | `portra_warm.cube` |
+| 柯达400 | Ultramax 400 · 暖调浓郁 | `kodak_400.cube` |
+| 柯达金200 | Gold 200 · 金色怀旧 | `kodak_gold.cube` |
+| 富士400H | Pro 400H · 清冷通透 | `fuji_400h.cube` |
+| 富士200 | Superia · 绿调日常 | `superia_200.cube` |
+| 钨丝800T | CineStill 800T · 青蓝夜景 | `cinestill_800t.cube` |
+| 富士Velvia | Velvia 50 · 艳丽风光 | `velvia_50.cube` |
+| 爱克发200 | Agfa Vista · 暖红怀旧 | `agfa_vista.cube` |
+
+**电影（7 个）**
+
+| 名称 | 风格说明 | 文件 |
+| --- | --- | --- |
+| 电影青橙 | 冷影暖肤 · 经典电影对比 | `teal_orange.cube` |
+| 冷调夜蓝 | 夜景 · 深蓝低饱和 | `cinematic_blue.cube` |
+| 黑客绿调 | 矩阵 · 冷绿高反差 | `matrix_green.cube` |
+| 霓虹夜色 | 蓝紫阴影 · 洋红高光 | `neon_night.cube` |
+| 沙丘沙金 | 暖沙 · 低饱和去蓝 | `dune_sand.cube` |
+| 童话粉彩 | 粉彩 · 高亮低对比 | `wes_pastel.cube` |
+| 八十年代 | 复古暖调 · 紫红暗部 | `eighties.cube` |
+
+**日系（5 个）**
+
+| 名称 | 风格说明 | 文件 |
+| --- | --- | --- |
+| 通透日系 | 通透 · 抬阴影奶白高光 | `bright_airy.cube` |
+| 镰仓海风 | 海风 · 青蓝明亮低饱和 | `seaside_blue.cube` |
+| 森林绿意 | 橄榄绿 · 低对比森系 | `forest_green.cube` |
+| 牛奶白 | 极简高亮 · 奶白低饱和 | `milk_white.cube` |
+| 梅子奶油 | 粉紫 · 奶油柔光 | `plum_cream.cube` |
+
+**氛围（4 个）**
+
+| 名称 | 风格说明 | 文件 |
+| --- | --- | --- |
+| 温暖日常 | 暖阳 · 温柔日常 | `sample_warm.cube` |
+| 港风复古 | 港风 · 褪色暖黄绿 | `hk_retro.cube` |
+| 雾霾蓝 | 灰蓝 · 低饱和冷静 | `dusty_blue.cube` |
+| 日落暖橘 | 日落 · 橙粉金光 | `sunset_orange.cube` |
+
+**黑白（4 个）**
+
+| 名称 | 风格说明 | 文件 |
+| --- | --- | --- |
+| 高反差黑白 | Tri-X · 强反差银盐 | `bw_contrast.cube` |
+| 柔和银盐 | HP5 · 柔和细腻灰阶 | `bw_soft.cube` |
+| 硒调暖黑 | 硒调 · 紫棕暖黑 | `bw_selenium.cube` |
+| 蓝晒黑白 | 蓝晒 · 普鲁士蓝 | `bw_cyan.cube` |
+
+内置 `.cube` 位于 `app/src/main/assets/luts/`，首次使用时复制到应用私有目录。
+`BuiltInLuts.kt` 的 `VERSION` 记录内容版本：升级 LUT 内容后首次启动会自动覆盖私有目录里的旧文件，
+用户自己导入的其它 `.cube` 不受影响。
+
+新增 / 调整风格：
+
+```bash
+# 1. 编辑 tools/generate_luts.py 里的 LUTS（id / 名称 / 分类 / 说明 / 参数）
+# 2. 重新生成 assets/luts/*.cube 与 BuiltInLuts.kt（需要 numpy）
+python3 tools/generate_luts.py --report
+# 3. 校验仓库中的生成结果是否最新（CI 也会跑这一步）
+python3 tools/generate_luts.py --check
 ```
-app/src/main/assets/luts/*.cube
-```
 
-仓库已内置 7 个 17³ 风格 LUT（由通用影调算法合成，非任何厂商官方 LUT）。首次使用时复制到应用私有目录。
-
-**方式 B：运行时从文件选择**
+### 自定义 LUT
 
 点「LUT」分页里的「从文件导入 .cube」→ 系统文件选择器（SAF）→ 选中任意 `.cube`。
 模块会把文件复制到应用私有目录 `files/luts/` 再解析，这样 SAF 的临时授权不会因为重启而失效，
@@ -141,7 +214,7 @@ app/src/main/assets/luts/*.cube
 5. 「曲线」→ 拖动中间控制点向上 / 向下；在空白处点一下新增控制点；切到「红 / 绿 / 蓝」通道拖动；点「重置」恢复恒等。
 6. 「混色」→ 选「红」色系，色相 +30 看红色变橙；选「蓝」色系饱和度 -100 看天空变灰；「分级」→ 阴影色相 220、饱和度 40 看暗部泛蓝。
 7. 「效果」→ 颗粒强度 50、颗粒大小 60；暗角 40；点「右转 90°」看画面旋转（水印跟随旋转）。
-8. 「LUT」→ 点缩略图切换风格、拖动 LUT 强度；「从文件导入 .cube」选一个本地 LUT。
+8. 「LUT」→ 切换分类 Chip（胶片 / 电影 / 日系 / 氛围 / 黑白）筛选缩略图；点缩略图切换风格（共 29 个，缩略图由当前照片实时套 LUT 生成），状态行显示中文名与风格说明；拖动 LUT 强度；点「原图」取消；「从文件导入 .cube」选一个本地 LUT。
 9. 「水印」→ 切到「EXIF 参数」，默认模板应渲染成类似 `ILCE-7C | FE 35mm F1.8 | f/1.8 1/100s ISO100`；把模板改成只留 `{iso}` 再换一张没有 ISO 的图 → 水印自动消失（不报错）。
 10. 预览区上方：切换「分屏对比 / 原图 / 效果」，分屏拖动分割线；长按预览临时看原图；左右切换「直方图 开 / 关」。
 11. 「导出」→ 选 JPG / PNG、质量、是否保留 EXIF → 提示 `Pictures/LUTDemo/LUT_*.jpg`；在相册查看导出图的 EXIF 是否保留。
@@ -167,7 +240,7 @@ core/
 ├── GeometryTransformer.kt       // 裁剪 / 拉直 / 透视 / 旋转 / 翻转位图（预览与导出共用）
 ├── ExifInfo.kt / ExifReader.kt  // EXIF 数据类与读取
 ├── BitmapLoader.kt              // 采样解码（防 OOM）+ 按 EXIF 方向旋正
-├── lut/                         // CubeLut / CubeLutParser / LutProcessor / BuiltInLuts
+├── lut/                         // CubeLut / CubeLutParser / LutProcessor / BuiltInLuts（清单由脚本生成）
 ├── adjust/
 │   ├── ToneLutBuilder.kt        // 白平衡/曝光/影调/对比度/亮度/曲线 → 三通道 256 级 LUT
 │   ├── CurveMath.kt             // 单调三次 Hermite 插值 + 查表采样
@@ -192,7 +265,7 @@ core/
     ├── ColorGrading.kt          // 色彩分级模型
     ├── Geometry.kt              // 裁剪框 / 拉直 / 透视 / 旋转 / 翻转模型
     ├── AdvancedParams.kt        // 细节 / 胶片 / 画框 / 局部蒙版 / 修复点模型
-    ├── Recipes.kt               // 8 个内置风格配方
+    ├── Recipes.kt               // 14 个内置风格配方
     ├── PresetStore.kt           // JSON 序列化（兼容 v1 预设）
     └── PresetPackage.kt         // zip 分享包 + 快照存储 + 草稿存储
 ui/
@@ -204,10 +277,13 @@ ui/
 │   ├── CompareView.kt           // 分屏 / 长按原图 / 吸管取点 / 直方图叠加
 │   ├── CurveEditor.kt           // 可交互曲线编辑器
 │   ├── HistogramView.kt         // RGB 直方图绘制
-│   ├── LutGallery.kt            // 内置 LUT 缩略图画廊
+│   ├── LutGallery.kt            // 内置 LUT 画廊（分类筛选 + 网格缩略图）
 │   └── Controls.kt              // 卡片 / 滑块 / 标签组 / 颜色块
 └── theme/Theme.kt
 ```
+
+tools/
+└── generate_luts.py             // 生成内置 LUT (.cube) 与 BuiltInLuts.kt，--check 可校验是否最新
 
 ## 9. 性能与内存约定
 
@@ -255,6 +331,7 @@ ui/
 | `ColorMatcherTest` | 统计均值 / 饱和度 / 透明像素跳过、明暗 / 暖冷 / 反差 / 饱和度建议方向、范围夹取 |
 | `FrameRendererTest` | 画框版面尺寸、底部留白、关闭与极端百分比夹取 |
 | `PresetPackageTest` | zip 打包 / 解包（含 LUT）、文件名清理、非法包报错、快照与草稿编解码 |
+| `BuiltInLutsTest` | 清单 id / 资源名唯一、分类合法、29 个 `.cube` 均可解析且输出落在 0..1、黑白模板近似灰阶、每个风格都确实改变了颜色 |
 
 ## 12. 边界与已知限制
 
@@ -269,3 +346,5 @@ ui/
 - 修复笔为本地克隆修复（取样→羽化覆盖），不做 AI 内容生成 / 消除；修复点坐标基于源图，若先旋转 / 裁剪再点，位置按当前画面计算，建议先修复再裁剪。
 - 局部画笔是点按叠加圆形笔触（可撤销最后一笔 / 清空），不支持连续涂抹轨迹。
 - 画框会扩大导出画布尺寸；PNG 导出不写 EXIF 偏移信息。
+- 内置 LUT 由脚本生成；`BuiltInLuts.VERSION` 升级后首次启动会覆盖私有目录里的同名内置 `.cube`（若你恰好导入了同名文件，也会被内置版本替换）。
+- 内置 LUT 的 17³ 网格对肤色与高光过渡做了平滑处理，但极端色（如高饱和霓虹灯）会因色域映射而略有去饱和，这是为了避免偏色与色带。

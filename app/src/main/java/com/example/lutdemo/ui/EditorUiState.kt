@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import com.example.lutdemo.core.ExifInfo
 import com.example.lutdemo.core.image.HistogramData
+import com.example.lutdemo.core.lut.BuiltInLuts
 import com.example.lutdemo.core.params.EditParams
 import com.example.lutdemo.core.params.Snapshot
 
@@ -12,7 +13,11 @@ data class LutPreview(
     val id: String,
     val name: String,
     val path: String,
-    val thumb: Bitmap?
+    val thumb: Bitmap?,
+    /** 分类：胶片 / 电影 / 日系 / 氛围 / 黑白 */
+    val group: String = "",
+    /** 一句话风格说明 */
+    val subtitle: String = ""
 )
 
 /** 编辑器的工具分页（参考 Lightroom 移动端的底部工具条） */
@@ -52,6 +57,8 @@ data class EditorUiState(
     val exif: ExifInfo? = null,
     val params: EditParams = EditParams(),
     val lutPreviews: List<LutPreview> = emptyList(),
+    /** 风格画廊第一格「原图」的缩略图 */
+    val lutOriginalThumb: Bitmap? = null,
     val histogram: HistogramData? = null,
     val showHistogram: Boolean = true,
     val canUndo: Boolean = false,
@@ -82,7 +89,16 @@ data class EditorUiState(
     /** 一次性提示消息（Snackbar），消费后置空 */
     val message: String? = null
 ) {
-    /** 当前 LUT 文件名，仅用于展示 */
+    /** 当前 LUT 名称：内置风格显示中文名，从文件导入的 LUT 显示文件名 */
     val lutName: String?
-        get() = params.lutPath?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+        get() = params.lutPath?.takeIf { it.isNotBlank() }?.let { path ->
+            val fileName = path.substringAfterLast('/')
+            BuiltInLuts.byFileName(fileName)?.name ?: fileName
+        }
+
+    /** 内置风格的一句话说明；导入的 LUT 为 null */
+    val lutSubtitle: String?
+        get() = params.lutPath?.let { path ->
+            BuiltInLuts.byFileName(path.substringAfterLast('/'))?.subtitle
+        }
 }

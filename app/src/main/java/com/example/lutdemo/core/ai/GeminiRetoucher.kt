@@ -3,6 +3,7 @@ package com.example.lutdemo.core.ai
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.Base64
+import com.example.lutdemo.core.lut.BuiltInLuts
 import com.example.lutdemo.core.params.Adjustments
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -70,7 +71,12 @@ object GeminiRetoucher {
 
     private const val ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s"
 
-    private const val PROMPT = """
+    /** 内置 LUT 清单（动态生成，脚本新增风格后 AI 也能直接推荐） */
+    private val LUT_CHOICES: String = BuiltInLuts.ALL.joinToString(" | ") {
+        "${it.id}（${it.name}：${it.subtitle}）"
+    }
+
+    private val PROMPT: String = """
 你是资深摄影师兼修图师。请分析这张照片（主体、光线、影调、色调、主要问题），
 给出可以直接喂给图像处理管线的调色参数。
 
@@ -78,7 +84,8 @@ object GeminiRetoucher {
 {
   "scene": "一句话描述画面（不超过 20 字）",
   "summary": "一句话说明修图思路（不超过 30 字）",
-  "lut": "teal_orange | portra_warm | fuji_classic | cinematic_blue | bright_airy | bw_contrast | none 之一",
+  "lut": 从下列 id 中选一个最合适的，或 "none"：
+$LUT_CHOICES
   "exposure": -100 到 100（相当于 -2 到 +2 EV）,
   "brightness": -100 到 100,
   "contrast": -100 到 100,
@@ -94,10 +101,10 @@ object GeminiRetoucher {
   "grain": 0 到 100（胶片颗粒，没有胶片感需求时给 0）
 }
 
-判断原则：人像优先保肤色（portra_warm）；夜景优先压噪观感（cinematic_blue）；
-食物提高饱和与暖度；逆光/灰雾提对比与暗部；雪景/海边可 bright_airy；
-情绪化的街拍可用 teal_orange；黑白质感场景用 bw_contrast。参数要保守，避免过曝。
-不要输出 curve / hsl / 分离色调，客户端会把曲线与混色保持为当前值。
+判断原则：人像优先保肤色（如 portra_warm、kodak_400）；夜景可用 cinematic_blue、cinestill_800t、neon_night；
+食物提高饱和与暖度；逆光/灰雾提对比与暗部；雪景/海边可 bright_airy、seaside_blue；
+情绪化街拍可用 teal_orange、hk_retro；黑白质感场景用 bw_contrast、bw_soft、bw_selenium。
+参数要保守，避免过曝。不要输出 curve / hsl / 分离色调，客户端会把曲线与混色保持为当前值。
 """
 
     /** 一次分析请求；失败抛异常，消息可直接展示给用户 */

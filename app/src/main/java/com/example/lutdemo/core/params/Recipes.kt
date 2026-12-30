@@ -188,6 +188,135 @@ object Recipes {
                     )
                 )
             )
+        ),
+        Recipe(
+            id = "golden_age",
+            name = "金色年代",
+            subtitle = "柯达金暖调 · 褪色怀旧",
+            lutId = "kodak_gold",
+            params = EditParams(
+                lutStrength = 0.85f,
+                adjustments = Adjustments(
+                    contrast = 6f, highlights = -12f, shadows = 10f,
+                    temperature = 6f, vibrance = 6f,
+                    grain = 24f, grainSize = 42f, vignette = 14f
+                ),
+                colorGrading = ColorGrading(
+                    shadows = SplitTone(hue = 30f, saturation = 6f),
+                    highlights = SplitTone(hue = 45f, saturation = 12f),
+                    balance = 10f
+                ),
+                toneCurve = ToneCurve(
+                    master = listOf(
+                        CurvePoint(0f, 0.03f), CurvePoint(0.3f, 0.285f),
+                        CurvePoint(0.75f, 0.785f), CurvePoint(1f, 0.97f)
+                    )
+                )
+            )
+        ),
+        Recipe(
+            id = "neon",
+            name = "霓虹夜行",
+            subtitle = "蓝紫阴影 · 洋红高光",
+            lutId = "neon_night",
+            params = EditParams(
+                lutStrength = 0.9f,
+                adjustments = Adjustments(
+                    exposure = -3f, contrast = 10f, highlights = -10f, shadows = -4f,
+                    temperature = -6f, vibrance = 10f,
+                    grain = 18f, vignette = 16f
+                ),
+                colorGrading = ColorGrading(
+                    shadows = SplitTone(hue = 250f, saturation = 16f),
+                    highlights = SplitTone(hue = 320f, saturation = 12f)
+                ),
+                toneCurve = ToneCurve(
+                    master = listOf(
+                        CurvePoint(0f, 0.01f), CurvePoint(0.3f, 0.28f),
+                        CurvePoint(0.75f, 0.80f), CurvePoint(1f, 0.99f)
+                    )
+                )
+            )
+        ),
+        Recipe(
+            id = "dune",
+            name = "沙丘",
+            subtitle = "暖沙褐 · 低饱和去蓝",
+            lutId = "dune_sand",
+            params = EditParams(
+                lutStrength = 0.85f,
+                adjustments = Adjustments(
+                    contrast = 6f, highlights = -14f, shadows = 12f,
+                    temperature = 8f, saturation = -4f,
+                    grain = 24f, grainSize = 40f, vignette = 14f
+                ),
+                colorGrading = ColorGrading(
+                    shadows = SplitTone(hue = 35f, saturation = 10f),
+                    highlights = SplitTone(hue = 46f, saturation = 16f),
+                    balance = 10f
+                ),
+                toneCurve = ToneCurve(
+                    master = listOf(
+                        CurvePoint(0f, 0.05f), CurvePoint(0.3f, 0.30f),
+                        CurvePoint(0.7f, 0.74f), CurvePoint(1f, 0.95f)
+                    )
+                )
+            )
+        ),
+        Recipe(
+            id = "seaside",
+            name = "镰仓夏日",
+            subtitle = "青蓝海风 · 明亮低饱和",
+            lutId = "seaside_blue",
+            params = EditParams(
+                lutStrength = 0.85f,
+                adjustments = Adjustments(
+                    exposure = 6f, contrast = -6f, highlights = -10f, shadows = 14f,
+                    temperature = -4f, vibrance = 8f, grain = 8f
+                ),
+                toneCurve = ToneCurve(
+                    master = listOf(
+                        CurvePoint(0f, 0.04f), CurvePoint(0.3f, 0.32f),
+                        CurvePoint(0.75f, 0.81f), CurvePoint(1f, 0.98f)
+                    )
+                )
+            )
+        ),
+        Recipe(
+            id = "tri_x",
+            name = "银盐纪实",
+            subtitle = "硒调黑白 · 粗颗粒强反差",
+            lutId = "bw_selenium",
+            params = EditParams(
+                lutStrength = 0.9f,
+                adjustments = Adjustments(
+                    contrast = 14f, highlights = -8f, shadows = -4f, saturation = -100f,
+                    grain = 28f, grainSize = 45f, vignette = 16f
+                ),
+                toneCurve = ToneCurve(
+                    master = listOf(
+                        CurvePoint(0f, 0.01f), CurvePoint(0.28f, 0.23f),
+                        CurvePoint(0.72f, 0.79f), CurvePoint(1f, 0.98f)
+                    )
+                )
+            )
+        ),
+        Recipe(
+            id = "plum",
+            name = "梅子奶油",
+            subtitle = "粉紫柔光 · 奶油高光",
+            lutId = "plum_cream",
+            params = EditParams(
+                lutStrength = 0.82f,
+                adjustments = Adjustments(
+                    exposure = 4f, contrast = -6f, highlights = -12f, shadows = 12f,
+                    temperature = 2f, vibrance = 4f, grain = 10f
+                ),
+                colorGrading = ColorGrading(
+                    shadows = SplitTone(hue = 310f, saturation = 10f),
+                    highlights = SplitTone(hue = 30f, saturation = 8f)
+                )
+            )
         )
     )
 

@@ -62,11 +62,28 @@ class ImageProcessManager(private val context: Context) {
     /**
      * 加载全部内置风格 LUT（首次从 assets 复制到私有目录，之后走缓存）。
      * 单个文件损坏不会影响其它风格。
+     *
+     * 私目录里记录了内容版本号；[BuiltInLuts.VERSION] 变化（升级 LUT 内容或新增风格）时，
+     * 会先删掉旧版内置 LUT 文件再按新资源重新复制，用户自己导入的 `.cube` 不受影响。
      */
     suspend fun loadBuiltInLuts(): List<BuiltInLut> = withContext(Dispatchers.IO) {
-        BuiltInLuts.ALL.mapNotNull { preset ->
+        val dir = lutDir()
+        val versionFile = File(dir, ".catalog_version")
+        val storedVersion = versionFile.takeIf { it.isFile }
+            ?.let { runCatching { it.readText().trim().toIntOrNull() }.getOrNull() }
+        val needRefresh = storedVersion != BuiltInLuts.VERSION
+
+        val builtInFileNames = BuiltInLuts.ALL.map { File(it.assetPath).name }.toSet()
+        if (needRefresh) {
+            dir.listFiles()?.forEach { file ->
+                if (file.name in builtInFileNames) file.delete()
+            }
+            lutCache.keys.removeAll { File(it).name in builtInFileNames }
+        }
+
+        val loaded = BuiltInLuts.ALL.mapNotNull { preset ->
             runCatching {
-                val target = File(lutDir(), File(preset.assetPath).name)
+                val target = File(dir, File(preset.assetPath).name)
                 if (!target.exists()) {
                     context.assets.open(preset.assetPath).use { input ->
                         target.outputStream().use { output -> input.copyTo(output) }
@@ -77,7 +94,20 @@ class ImageProcessManager(private val context: Context) {
                 BuiltInLut(preset, target.absolutePath, lut)
             }.getOrNull()
         }
+        if (needRefresh) {
+            runCatching { versionFile.writeText(BuiltInLuts.VERSION.toString()) }
+        }
+        loaded
     }
+
+    /**
+     * 生成一张与风格画廊同尺寸的原图缩略图（「原图」卡片的预览）。
+     * 没有图片时同样使用渐变色卡，保证画廊永远有图可看。
+     */
+    suspend fun originalThumbnail(source: Bitmap?, sizePx: Int): Bitmap =
+        withContext(Dispatchers.Default) {
+            if (source != null) centerSquare(source, sizePx) else gradientThumbnail(sizePx)
+        }
 
     /**
      * 为每个 LUT 生成一张预览缩略图（同一张底图套不同 LUT，一眼看出风格差异）。

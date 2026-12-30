@@ -36,6 +36,12 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      # 内置 LUT 由脚本生成：校验 assets/luts/*.cube 与 BuiltInLuts.kt 未被手改或已过期
+      - name: Verify built-in LUT catalog
+        run: |
+          python3 -m pip install --quiet numpy
+          python3 tools/generate_luts.py --check
+
       - name: Run unit tests
         run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
 
