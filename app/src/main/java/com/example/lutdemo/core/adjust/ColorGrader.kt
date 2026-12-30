@@ -1,119 +1,150 @@
 package com.example.lutdemo.core.adjust
 
-import com.example.lutdemo.core.params.Adjustments
+import com.example.lutdemo.core.params.EditParams
+import kotlin.math.min
 
 /**
- * 调色管线：LUT 之后的逐像素调整。
+ * 调色总管：把 [ToneLutBuilder] 的逐通道 LUT、[ColorOps] 的跨通道颜色运算、
+ * [GrainEffect] 颗粒与暗角合成一条逐像素管线。
  *
- * 处理顺序（与需求一致）：亮度 → 对比度 → 饱和度 → 色温 → 色调 → 暗角。
- * 直接在像素数组上就地运算，单次遍历完成，不产生中间 Bitmap。
+ * 调用方式（大图按横条处理）：
+ * ```
+ * val prepared = ColorGrader.prepare(params)   // 参数变化时只算一次
+ * if (prepared != null) {
+ *     ColorGrader.apply(pixels, width, rows, prepared, yOffset = y, fullHeight = height, count = count)
+ * }
+ * ```
+ *
+ * 注意：3D LUT（.cube）在上游由 [com.example.lutdemo.core.lut.LutProcessor] 单独应用，
+ * 本类只负责 LUT 之后的「基础调色 → 曲线 → 混色 → 分级 → 颗粒 → 暗角」。
  */
 object ColorGrader {
 
     /**
-     * 就地应用全部基础调整。
+     * 预处理好的参数快照：建表只做一次，逐条带复用。
+     */
+    class Prepared internal constructor(
+        internal val luts: ToneLutBuilder.ChannelLuts?,
+        internal val colorOps: ColorOps?,
+        internal val grain: Float,
+        internal val grainSize: Float,
+        internal val vignette: Float
+    )
+
+    /**
+     * 准备一次渲染所需的查表与运算对象；所有参数都是中性时返回 null（可跳过整段处理）。
+     */
+    fun prepare(params: EditParams): Prepared? {
+        val adj = params.adjustments
+        val luts = if (!adj.isToneNeutral || !params.toneCurve.isIdentity) {
+            ToneLutBuilder.build(params)
+        } else {
+            null
+        }
+        val colorOps = ColorOps.from(adj, params.hsl, params.colorGrading)
+        val grain = adj.grain.coerceIn(0f, 100f)
+        val vignette = adj.vignette.coerceIn(0f, 100f)
+        if (luts == null && colorOps == null && grain <= 0f && vignette <= 0f) return null
+        return Prepared(
+            luts = luts,
+            colorOps = colorOps,
+            grain = grain,
+            grainSize = adj.grainSize.coerceIn(0f, 100f),
+            vignette = vignette
+        )
+    }
+
+    /**
+     * 就地应用全部调色运算。
      *
-     * @param pixels     ARGB_8888 像素数组
-     * @param width      图像宽度（暗角需要坐标）
-     * @param height     本次处理的像素行数（大图分条处理时等于条高）
-     * @param adj        调整参数，全部为中性值时直接返回
-     * @param yOffset    本段第一行在整图中的行号（分条处理用，暗角取全局坐标）
-     * @param fullHeight 整图高度（暗角归一化用）
+     * @param pixels    ARGB_8888 像素数组
+     * @param width     图像宽度
+     * @param rows      本次处理的像素行数（大图分条时等于条高）
+     * @param prepared  [prepare] 的结果
+     * @param yOffset   本段第一行在整图中的行号（颗粒与暗角都按全局坐标计算）
+     * @param fullHeight 整图高度
+     * @param count     实际有效像素数（默认 pixels.size）
      */
     fun apply(
         pixels: IntArray,
         width: Int,
-        height: Int,
-        adj: Adjustments,
+        rows: Int,
+        prepared: Prepared,
         yOffset: Int = 0,
-        fullHeight: Int = height
+        fullHeight: Int = rows,
+        count: Int = pixels.size
     ) {
-        if (adj.isNeutral || width <= 0 || height <= 0) return
+        if (width <= 0 || rows <= 0) return
+        val total = count.coerceIn(0, min(pixels.size, width * rows))
+        if (total <= 0) return
 
-        // 亮度：-100..100 映射到 -80..80 的加性偏移
-        val brightnessOffset = adj.brightness / 100f * 80f
-        // 对比度：0..2 倍，围绕 128 中灰缩放
-        val contrastFactor = 1f + adj.contrast / 100f
-        // 饱和度：0..2 倍，向亮度灰插值
-        val saturationFactor = 1f + adj.saturation / 100f
-        // 色温：暖色加红减蓝
-        val temperatureOffset = adj.temperature / 100f * 30f
-        // 色调：正值偏品红（减绿），负值偏绿
-        val tintOffset = adj.tint / 100f * 30f
-        // 暗角：0..100 映射到 0..0.9 的最大压暗比例
-        val vignetteAmount = adj.vignette.coerceIn(0f, 100f) / 100f * 0.9f
-
-        // 暗角：预先算好每列的水平距离平方，逐行再加垂直分量，避免每像素开方
-        val halfWidth = width / 2f
-        val halfHeight = fullHeight / 2f
-        val dx2 = FloatArray(width)
-        for (x in 0 until width) {
-            val nx = (x + 0.5f - halfWidth) / halfWidth
-            dx2[x] = nx * nx
+        // 1) 逐通道色调映射（曝光 / 高光 / 阴影 / 白平衡 / 对比度 / 曲线）
+        val luts = prepared.luts
+        if (luts != null) {
+            val rLut = luts.r
+            val gLut = luts.g
+            val bLut = luts.b
+            for (i in 0 until total) {
+                val color = pixels[i]
+                val r = rLut[(color shr 16) and 0xFF]
+                val g = gLut[(color shr 8) and 0xFF]
+                val b = bLut[color and 0xFF]
+                pixels[i] = (color and 0xFF000000.toInt()) or (r shl 16) or (g shl 8) or b
+            }
         }
 
-        val useVignette = vignetteAmount > 0f && width > 1 && height > 1
+        // 2) 跨通道颜色运算（自然饱和度 / 饱和度 / 混色 / 色彩分级）
+        prepared.colorOps?.apply(pixels, total)
 
-        for (y in 0 until height) {
+        // 3) 颗粒
+        if (prepared.grain > 0f) {
+            GrainEffect.apply(pixels, width, rows, yOffset, fullHeight, prepared.grain, prepared.grainSize)
+        }
+
+        // 4) 暗角
+        if (prepared.vignette > 0f) {
+            applyVignette(pixels, width, rows, yOffset, fullHeight, prepared.vignette, total)
+        }
+    }
+
+    /** 暗角：按到画面中心的归一化距离平方压暗，逐行预计算避免每像素开方 */
+    private fun applyVignette(
+        pixels: IntArray,
+        width: Int,
+        rows: Int,
+        yOffset: Int,
+        fullHeight: Int,
+        vignette: Float,
+        total: Int
+    ) {
+        if (width <= 1 || fullHeight <= 1) return
+        val amount = vignette.coerceIn(0f, 100f) / 100f * 0.9f
+        val halfWidth = width / 2f
+        val halfHeight = fullHeight / 2f
+        val dx2 = FloatArray(width) { x ->
+            val nx = (x + 0.5f - halfWidth) / halfWidth
+            nx * nx
+        }
+        for (y in 0 until rows) {
+            val rowStart = y * width
+            if (rowStart >= total) break
             val ny = ((y + yOffset) + 0.5f - halfHeight) / halfHeight
             val dy2 = ny * ny
-            val rowStart = y * width
             for (x in 0 until width) {
                 val index = rowStart + x
+                if (index >= total) break
+                val distance2 = (dx2[x] + dy2).coerceIn(0f, 1f)
+                val factor = 1f - amount * distance2
                 val color = pixels[index]
-                var r = ((color shr 16) and 0xFF).toFloat()
-                var g = ((color shr 8) and 0xFF).toFloat()
-                var b = (color and 0xFF).toFloat()
-
-                // 1) 亮度
-                if (brightnessOffset != 0f) {
-                    r += brightnessOffset
-                    g += brightnessOffset
-                    b += brightnessOffset
-                }
-                // 2) 对比度
-                if (contrastFactor != 1f) {
-                    r = (r - 128f) * contrastFactor + 128f
-                    g = (g - 128f) * contrastFactor + 128f
-                    b = (b - 128f) * contrastFactor + 128f
-                }
-                // 3) 饱和度
-                if (saturationFactor != 1f) {
-                    val gray = 0.2126f * r + 0.7152f * g + 0.0722f * b
-                    r = gray + (r - gray) * saturationFactor
-                    g = gray + (g - gray) * saturationFactor
-                    b = gray + (b - gray) * saturationFactor
-                }
-                // 4) 色温
-                if (temperatureOffset != 0f) {
-                    r += temperatureOffset
-                    b -= temperatureOffset
-                }
-                // 5) 色调
-                if (tintOffset != 0f) {
-                    r += tintOffset * 0.5f
-                    b += tintOffset * 0.5f
-                    g -= tintOffset
-                }
-                // 6) 暗角
-                if (useVignette) {
-                    val distance2 = (dx2[x] + dy2).coerceIn(0f, 1f)
-                    val factor = 1f - vignetteAmount * distance2
-                    r *= factor
-                    g *= factor
-                    b *= factor
-                }
-
-                pixels[index] = (color and 0xFF000000.toInt()) or
-                    (clampToByte(r) shl 16) or
-                    (clampToByte(g) shl 8) or
-                    clampToByte(b)
+                val r = clampByte(((color shr 16) and 0xFF) * factor)
+                val g = clampByte(((color shr 8) and 0xFF) * factor)
+                val b = clampByte((color and 0xFF) * factor)
+                pixels[index] = (color and 0xFF000000.toInt()) or (r shl 16) or (g shl 8) or b
             }
         }
     }
 
-    /** 四舍五入并夹到 0..255 */
-    private fun clampToByte(value: Float): Int = when {
+    private fun clampByte(value: Float): Int = when {
         value <= 0f -> 0
         value >= 255f -> 255
         else -> (value + 0.5f).toInt()

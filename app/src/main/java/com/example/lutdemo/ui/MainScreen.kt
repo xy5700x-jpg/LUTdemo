@@ -17,6 +17,8 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -46,24 +48,35 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.lutdemo.core.ExifInfo
 import com.example.lutdemo.core.export.ImageExporter
-import com.example.lutdemo.core.params.Adjustments
-import com.example.lutdemo.core.watermark.ExifWatermarkFormatter
-import com.example.lutdemo.core.watermark.WatermarkConfig
-import com.example.lutdemo.core.watermark.WatermarkMode
-import com.example.lutdemo.core.watermark.WatermarkPosition
 import com.example.lutdemo.ui.components.AdjustSlider
 import com.example.lutdemo.ui.components.ChipSelector
-import com.example.lutdemo.ui.components.ColorDotSelector
 import com.example.lutdemo.ui.components.CompareMode
 import com.example.lutdemo.ui.components.CompareView
-import com.example.lutdemo.ui.components.LutGallery
-import com.example.lutdemo.ui.components.SectionCard
+import com.example.lutdemo.ui.sections.ColorSection
+import com.example.lutdemo.ui.sections.CurveSection
+import com.example.lutdemo.ui.sections.EffectsSection
+import com.example.lutdemo.ui.sections.GradingSection
+import com.example.lutdemo.ui.sections.HslSection
+import com.example.lutdemo.ui.sections.LightSection
+import com.example.lutdemo.ui.sections.LutSection
+import com.example.lutdemo.ui.sections.PresetsSection
+import com.example.lutdemo.ui.sections.WatermarkSection
 import kotlin.math.roundToInt
 
+/** 批量导出时暂存的导出选项 */
+private data class BatchOptions(
+    val format: ImageExporter.Format = ImageExporter.Format.JPEG,
+    val quality: Int = 95,
+    val keepExif: Boolean = true
+)
+
 /**
- * Demo 主页面：
- * 选图 → 选 LUT → 调色 / 水印 → 对比预览 → 导出。
+ * 主页面：
+ * 选图 → 配方 / LUT / 光效 / 曲线 / 颜色 / 混色 / 分级 / 效果 / 水印 → 对比预览 → 导出。
+ *
+ * 布局参考 Lightroom 移动端：上方预览 + 对比交互，下方一排工具分页，每页只显示当前工具的面板。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(viewModel: EditorViewModel = viewModel()) {
     val state by viewModel.state.collectAsState()
@@ -88,8 +101,27 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let(viewModel::onLutSelected) }
 
+    // 预设文件导入 / 导出
+    val pickPresetImport = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let(viewModel::importPreset) }
+    val createPresetDoc = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> uri?.let(viewModel::exportPreset) }
+
+    // 批量导出：多选图片 → 依次套用当前参数导出
+    var batchOptions by remember { mutableStateOf(BatchOptions()) }
+    val batchContract = remember { ActivityResultContracts.PickMultipleVisualMedia() }
+    val pickBatch = rememberLauncherForActivityResult(contract = batchContract) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.exportBatch(uris, batchOptions.format, batchOptions.quality, batchOptions.keepExif)
+        }
+    }
+
     var showExportDialog by remember { mutableStateOf(false) }
+    var showBatchDialog by remember { mutableStateOf(false) }
     var compareMode by remember { mutableStateOf(CompareMode.SPLIT) }
+    var tool by remember { mutableStateOf(EditorTool.PRESETS) }
 
     Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { innerPadding ->
         Column(
@@ -98,20 +130,33 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Spacer(Modifier.height(4.dp))
-            Text(
-                text = "图像管线 Demo",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "EXIF · 3D LUT · 调色 · 水印 · 导出（不含相机通信）",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
 
+            // 标题 + 撤销 / 重做 / 重置
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "LUTdemo",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "EXIF · 3D LUT · 曲线 · 混色 · 分级 · 水印",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                TextButton(onClick = viewModel::undo, enabled = state.canUndo) { Text("撤销") }
+                TextButton(onClick = viewModel::redo, enabled = state.canRedo) { Text("重做") }
+                TextButton(onClick = viewModel::resetParams) { Text("重置") }
+            }
+
+            // 第一行操作：选图 / 导入 LUT / AI
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = {
@@ -128,28 +173,48 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 ) { Text("导入 LUT") }
 
                 OutlinedButton(
+                    onClick = viewModel::onAiRetouch,
+                    enabled = !state.aiLoading,
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (state.aiLoading) "AI…" else "AI 修图") }
+            }
+
+            // 第二行操作：导出 / 批量导出 / 直方图开关
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
                     onClick = { showExportDialog = true },
                     enabled = state.imageUri != null,
                     modifier = Modifier.weight(1f)
                 ) { Text("导出") }
-            }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = viewModel::onAiRetouch,
-                    enabled = !state.aiLoading,
+                OutlinedButton(
+                    onClick = { showBatchDialog = true },
+                    enabled = !state.batchRunning,
                     modifier = Modifier.weight(1f)
-                ) { Text(if (state.aiLoading) "AI 分析中…" else "AI 自动修图") }
-                TextButton(onClick = viewModel::savePreset) { Text("存预设") }
-                TextButton(onClick = viewModel::loadPreset) { Text("载预设") }
-                TextButton(onClick = viewModel::resetParams) { Text("重置") }
+                ) { Text("批量导出") }
+
+                OutlinedButton(
+                    onClick = viewModel::toggleHistogram,
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (state.showHistogram) "直方图 开" else "直方图 关") }
             }
 
             if (state.isLoading || state.isExporting || state.aiLoading) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            if (state.batchRunning) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "批量导出中 ${state.batchDone}/${state.batchTotal}" +
+                            if (state.batchFailed > 0) "（失败 ${state.batchFailed}）" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = viewModel::cancelBatch) { Text("取消") }
+                }
             }
 
             val original = state.original
@@ -158,20 +223,35 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
             } else {
                 val processed = state.processed ?: original
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ChipSelector(
-                        options = listOf(
-                            CompareMode.SPLIT to "分屏对比",
-                            CompareMode.ORIGINAL to "原图",
-                            CompareMode.PROCESSED to "效果"
-                        ),
-                        selected = compareMode,
-                        onSelect = { compareMode = it }
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ChipSelector(
+                            options = listOf(
+                                CompareMode.SPLIT to "分屏对比",
+                                CompareMode.ORIGINAL to "原图",
+                                CompareMode.PROCESSED to "效果"
+                            ),
+                            selected = compareMode,
+                            onSelect = { compareMode = it },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = state.eyedropperActive,
+                            onClick = viewModel::toggleEyedropper,
+                            label = { Text("吸管") }
+                        )
+                    }
                     CompareView(
                         original = original,
                         processed = processed,
                         mode = compareMode,
-                        modifier = Modifier.height(340.dp)
+                        modifier = Modifier.height(320.dp),
+                        showHistogram = state.showHistogram,
+                        histogram = state.histogram,
+                        pickMode = state.eyedropperActive,
+                        onPickColor = viewModel::onPickColor
                     )
                     ExifSummary(state.exif)
                     state.aiSummary?.let { summary ->
@@ -181,12 +261,47 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
+                    Text(
+                        text = "长按预览看原图；分屏模式拖动分割线；「吸管」可点画面中性灰校准白平衡",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
-            LutSection(state, onImportLut = { pickLut.launch(arrayOf("*/*")) }, viewModel = viewModel)
-            AdjustSection(state.params.adjustments, viewModel)
-            WatermarkSection(state.params.watermark, state.exif, viewModel)
+            // 工具分页：每页只显示一个面板，避免页面过长
+            ChipSelector(
+                options = EditorTool.entries.map { it to it.label },
+                selected = tool,
+                onSelect = { tool = it }
+            )
+
+            when (tool) {
+                EditorTool.PRESETS -> PresetsSection(
+                    state = state,
+                    viewModel = viewModel,
+                    onImportPreset = { pickPresetImport.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                    onExportPreset = { createPresetDoc.launch("lutdemo-preset.json") }
+                )
+
+                EditorTool.LIGHT -> LightSection(state, viewModel)
+                EditorTool.CURVE -> CurveSection(state, viewModel)
+                EditorTool.COLOR -> ColorSection(state, viewModel)
+                EditorTool.HSL -> HslSection(state, viewModel)
+                EditorTool.GRADING -> GradingSection(state, viewModel)
+                EditorTool.EFFECTS -> EffectsSection(state, viewModel)
+                EditorTool.LUT -> LutSection(
+                    state = state,
+                    onImportLut = { pickLut.launch(arrayOf("*/*")) },
+                    viewModel = viewModel
+                )
+
+                EditorTool.WATERMARK -> WatermarkSection(
+                    config = state.params.watermark,
+                    exif = state.exif,
+                    viewModel = viewModel
+                )
+            }
 
             Spacer(Modifier.height(24.dp))
         }
@@ -194,10 +309,31 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
 
     if (showExportDialog) {
         ExportDialog(
+            title = "导出图片",
+            confirmLabel = "导出",
+            note = "按原图分辨率导出（长边超过 8000px 才会兜底降采样）；" +
+                "JPG 质量 100 已接近无损，要真正无损请选 PNG。",
             onDismiss = { showExportDialog = false },
             onConfirm = { format, quality, keepExif ->
                 showExportDialog = false
                 viewModel.export(format, quality, keepExif)
+            }
+        )
+    }
+
+    if (showBatchDialog) {
+        ExportDialog(
+            title = "批量导出",
+            confirmLabel = "选择图片",
+            note = "下一步会打开系统相册多选图片；选中的每张图都会套用当前的调色 / LUT / 水印 / 几何参数，" +
+                "并各自保留自己的 EXIF。处理过程中可在页面顶部取消。",
+            onDismiss = { showBatchDialog = false },
+            onConfirm = { format, quality, keepExif ->
+                showBatchDialog = false
+                batchOptions = BatchOptions(format, quality, keepExif)
+                pickBatch.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
             }
         )
     }
@@ -309,188 +445,12 @@ private fun ExifSummary(exif: ExifInfo?) {
     )
 }
 
-/** LUT 区块：内置风格缩略图 + 强度 + 文件导入 */
-@Composable
-private fun LutSection(
-    state: EditorUiState,
-    onImportLut: () -> Unit,
-    viewModel: EditorViewModel
-) {
-    SectionCard(title = "风格 / 3D LUT") {
-        LutGallery(
-            previews = state.lutPreviews,
-            selectedPath = state.params.lutPath,
-            onSelect = { preview -> viewModel.applyLut(preview.path) },
-            onClear = viewModel::clearLut
-        )
-        Text(
-            text = state.lutName ?: "未套用 LUT（点上方缩略图即可预览效果）",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        if (state.params.lutPath != null) {
-            AdjustSlider(
-                label = "LUT 强度",
-                value = state.params.lutStrength * 100f,
-                valueRange = 0f..100f,
-                valueText = "${(state.params.lutStrength * 100).roundToInt()}%",
-                onChange = { viewModel.setLutStrength(it / 100f) }
-            )
-        }
-        TextButton(onClick = onImportLut) { Text("从文件导入 .cube") }
-    }
-}
-
-/** 基础调色区块：六个滑块 */
-@Composable
-private fun AdjustSection(adjustments: Adjustments, viewModel: EditorViewModel) {
-    SectionCard(title = "基础调色") {
-        AdjustSlider(
-            label = "亮度",
-            value = adjustments.brightness,
-            valueRange = -100f..100f,
-            onChange = { value -> viewModel.updateAdjustments { it.copy(brightness = value) } }
-        )
-        AdjustSlider(
-            label = "对比度",
-            value = adjustments.contrast,
-            valueRange = -100f..100f,
-            onChange = { value -> viewModel.updateAdjustments { it.copy(contrast = value) } }
-        )
-        AdjustSlider(
-            label = "饱和度",
-            value = adjustments.saturation,
-            valueRange = -100f..100f,
-            onChange = { value -> viewModel.updateAdjustments { it.copy(saturation = value) } }
-        )
-        AdjustSlider(
-            label = "色温",
-            value = adjustments.temperature,
-            valueRange = -100f..100f,
-            onChange = { value -> viewModel.updateAdjustments { it.copy(temperature = value) } }
-        )
-        AdjustSlider(
-            label = "色调",
-            value = adjustments.tint,
-            valueRange = -100f..100f,
-            onChange = { value -> viewModel.updateAdjustments { it.copy(tint = value) } }
-        )
-        AdjustSlider(
-            label = "暗角",
-            value = adjustments.vignette,
-            valueRange = 0f..100f,
-            onChange = { value -> viewModel.updateAdjustments { it.copy(vignette = value) } }
-        )
-    }
-}
-
-/** 水印区块：模式、文字 / 模板、颜色、透明度、字号、边距、位置 */
-@Composable
-private fun WatermarkSection(
-    config: WatermarkConfig,
-    exif: ExifInfo?,
-    viewModel: EditorViewModel
-) {
-    SectionCard(title = "水印") {
-        ChipSelector(
-            options = listOf(
-                WatermarkMode.NONE to "关闭",
-                WatermarkMode.CUSTOM to "自定义文字",
-                WatermarkMode.EXIF to "EXIF 参数"
-            ),
-            selected = config.mode,
-            onSelect = { mode -> viewModel.updateWatermark { it.copy(mode = mode) } }
-        )
-
-        when (config.mode) {
-            WatermarkMode.CUSTOM -> {
-                OutlinedTextField(
-                    value = config.text,
-                    onValueChange = { text -> viewModel.updateWatermark { it.copy(text = text) } },
-                    label = { Text("水印文字") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            WatermarkMode.EXIF -> {
-                OutlinedTextField(
-                    value = config.template,
-                    onValueChange = { template ->
-                        viewModel.updateWatermark { it.copy(template = template) }
-                    },
-                    label = { Text("模板（用 | 分段）") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    text = "占位符：" + ExifWatermarkFormatter.SUPPORTED_KEYS.joinToString(" "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                val preview = remember(exif, config.template) {
-                    runCatching { ExifWatermarkFormatter.format(exif, config.template) }.getOrDefault("")
-                }
-                Text(
-                    text = if (preview.isEmpty()) "当前 EXIF 缺失，水印不会绘制" else "预览：$preview",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-
-            WatermarkMode.NONE -> Unit
-        }
-
-        if (config.mode != WatermarkMode.NONE) {
-            ColorDotSelector(
-                colors = listOf(
-                    0xFFFFFFFF.toInt(),
-                    0xFF000000.toInt(),
-                    0xFFFFB300.toInt(),
-                    0xFFFF5252.toInt(),
-                    0xFF4FC3F7.toInt()
-                ),
-                selected = config.color,
-                onSelect = { color -> viewModel.updateWatermark { it.copy(color = color) } }
-            )
-            AdjustSlider(
-                label = "不透明度",
-                value = config.alpha * 100f,
-                valueRange = 0f..100f,
-                valueText = "${(config.alpha * 100).roundToInt()}%",
-                onChange = { value -> viewModel.updateWatermark { it.copy(alpha = value / 100f) } }
-            )
-            AdjustSlider(
-                label = "字号（短边占比 %）",
-                value = config.fontSizePercent,
-                valueRange = 1f..10f,
-                valueText = String.format(java.util.Locale.US, "%.1f%%", config.fontSizePercent),
-                onChange = { value -> viewModel.updateWatermark { it.copy(fontSizePercent = value) } }
-            )
-            AdjustSlider(
-                label = "边距（短边占比 %）",
-                value = config.marginPercent,
-                valueRange = 0f..10f,
-                valueText = String.format(java.util.Locale.US, "%.1f%%", config.marginPercent),
-                onChange = { value -> viewModel.updateWatermark { it.copy(marginPercent = value) } }
-            )
-            ChipSelector(
-                options = listOf(
-                    WatermarkPosition.TOP_LEFT to "左上",
-                    WatermarkPosition.TOP_RIGHT to "右上",
-                    WatermarkPosition.BOTTOM_LEFT to "左下",
-                    WatermarkPosition.BOTTOM_RIGHT to "右下",
-                    WatermarkPosition.CENTER to "居中"
-                ),
-                selected = config.position,
-                onSelect = { position -> viewModel.updateWatermark { it.copy(position = position) } }
-            )
-        }
-    }
-}
-
-/** 导出对话框：格式、JPG 质量、是否保留 EXIF */
+/** 导出 / 批量导出共用的选项对话框：格式、JPG 质量、是否保留 EXIF */
 @Composable
 private fun ExportDialog(
+    title: String,
+    confirmLabel: String,
+    note: String,
     onDismiss: () -> Unit,
     onConfirm: (ImageExporter.Format, Int, Boolean) -> Unit
 ) {
@@ -500,7 +460,7 @@ private fun ExportDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("导出图片") },
+        title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ChipSelector(
@@ -536,8 +496,7 @@ private fun ExportDialog(
                     )
                 }
                 Text(
-                    text = "按原图分辨率导出（长边超过 8000px 才会兜底降采样）；" +
-                        "JPG 质量 100 已接近无损，要真正无损请选 PNG。",
+                    text = note,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -550,7 +509,7 @@ private fun ExportDialog(
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(format, quality.roundToInt(), keepExif) }) {
-                Text("导出")
+                Text(confirmLabel)
             }
         },
         dismissButton = {

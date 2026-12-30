@@ -19,13 +19,15 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 图像处理总管：对 UI 暴露「加载 / 导入 LUT / 渲染 / 导出」四个动作，
- * 内部把位图解码、LUT 映射、调色、水印串成一条管线。
+ * 图像处理总管：对 UI 暴露「加载 / 导入 LUT / 渲染 / 导出 / 批量导出」几个动作，
+ * 内部把位图解码、几何变换、LUT 映射、调色、水印串成一条管线。
  *
  * 所有耗时操作都在内部切换到 IO / Default 线程，调用方（ViewModel）可直接在
  * 主线程 suspend 调用，不会卡 UI。
  *
- * 管线顺序：解码(含旋正) → 3D LUT(按强度混合) → 基础调色 → 文字水印 → 编码保存。
+ * 管线顺序：
+ * 解码(含 EXIF 旋正) → 几何变换(旋转/翻转) → 3D LUT(按强度混合)
+ * → 调色管线(色调 LUT → 曲线 → 饱和度/混色/分级 → 颗粒 → 暗角) → 文字水印 → 编码保存。
  */
 class ImageProcessManager(private val context: Context) {
 
@@ -160,7 +162,8 @@ class ImageProcessManager(private val context: Context) {
     /**
      * 渲染预览：返回一张新的位图，不修改传入的 [source]。
      *
-     * @param source 原图（通常是预览尺寸）
+     * @param source 已经按当前几何参数变换好的底图（由 ViewModel 维护并缓存，
+     *               避免每次拖动滑块都重复做旋转/翻转）
      */
     suspend fun renderPreview(
         source: Bitmap,
@@ -176,6 +179,8 @@ class ImageProcessManager(private val context: Context) {
     /**
      * 导出全尺寸图片到系统相册。
      *
+     * 解码全尺寸原图后，按参数应用几何变换（旋转/翻转），再走完整像素管线。
+     *
      * @param sourceUri 原图 Uri（用于读取全尺寸像素，以及可选地拷贝 EXIF）
      */
     suspend fun export(
@@ -186,7 +191,7 @@ class ImageProcessManager(private val context: Context) {
         quality: Int,
         keepExif: Boolean
     ): ImageExporter.Result {
-        val source = withContext(Dispatchers.IO) {
+        val decoded = withContext(Dispatchers.IO) {
             BitmapLoader.decode(
                 resolver = context.contentResolver,
                 uri = sourceUri,
@@ -194,6 +199,12 @@ class ImageProcessManager(private val context: Context) {
                 mutable = true
             )
         } ?: throw IOException("无法解码原图")
+
+        val source = withContext(Dispatchers.Default) {
+            val transformed = GeometryTransformer.transform(decoded, params.geometry, requireMutable = true)
+            if (transformed !== decoded) decoded.recycle()
+            transformed
+        }
 
         try {
             withContext(Dispatchers.Default) { processInPlace(source, params, exif) }
@@ -221,11 +232,11 @@ class ImageProcessManager(private val context: Context) {
     }
 
     /**
-     * 原地处理一张位图：LUT → 调色 → 水印。
+     * 原地处理一张位图：LUT → 调色管线 → 水印。
      *
      * 大图按「横条」处理：每次只取 [BAND_PIXELS] 个像素到缓冲区，
-     * 峰值内存 ≈ 位图本身 + 一条缓冲（约 8MB），所以 24MP 原图也不需要降采样，
-     * 不会因为要再开一份全画幅 IntArray 而 OOM。
+     * 峰值内存 ≈ 位图本身 + 一条缓冲（约 8MB），所以 24MP 原图也不需要降采样。
+     * 调色的查表在循环外只构建一次，逐条带复用。
      */
     private fun processInPlace(bitmap: Bitmap, params: EditParams, exif: ExifInfo?) {
         val width = bitmap.width
@@ -234,6 +245,7 @@ class ImageProcessManager(private val context: Context) {
 
         val lut = params.lutPath?.let { lutOf(it) }
         val useLut = lut != null && params.lutStrength > 0f
+        val prepared = ColorGrader.prepare(params)
 
         val bandHeight = (BAND_PIXELS / width).coerceAtLeast(1).coerceAtMost(height)
         val pixels = IntArray(width * bandHeight)
@@ -248,15 +260,18 @@ class ImageProcessManager(private val context: Context) {
             if (useLut) {
                 LutProcessor.mapPixels(pixels, lut!!, params.lutStrength, count)
             }
-            // 2) 基础调色（暗角按全局坐标计算）
-            ColorGrader.apply(
-                pixels = pixels,
-                width = width,
-                height = rows,
-                adj = params.adjustments,
-                yOffset = y,
-                fullHeight = height
-            )
+            // 2) 调色管线（颗粒与暗角按全局坐标计算）
+            if (prepared != null) {
+                ColorGrader.apply(
+                    pixels = pixels,
+                    width = width,
+                    rows = rows,
+                    prepared = prepared,
+                    yOffset = y,
+                    fullHeight = height,
+                    count = count
+                )
+            }
             bitmap.setPixels(pixels, 0, width, 0, y, width, rows)
             y += rows
         }

@@ -61,4 +61,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    // JVM 单元测试（色调曲线 / 调色管线 / 解析器 / 序列化等纯 Kotlin 逻辑）
+    testImplementation("junit:junit:4.13.2")
 }

@@ -79,17 +79,25 @@ object GeminiRetoucher {
   "scene": "一句话描述画面（不超过 20 字）",
   "summary": "一句话说明修图思路（不超过 30 字）",
   "lut": "teal_orange | portra_warm | fuji_classic | cinematic_blue | bright_airy | bw_contrast | none 之一",
-  "brightness": -100 到 100 的数字,
+  "exposure": -100 到 100（相当于 -2 到 +2 EV）,
+  "brightness": -100 到 100,
   "contrast": -100 到 100,
+  "highlights": -100 到 100（负值压高光，正值提亮）,
+  "shadows": -100 到 100（正值提亮暗部）,
+  "whites": -100 到 100,
+  "blacks": -100 到 100,
   "saturation": -100 到 100,
+  "vibrance": -100 到 100（自然饱和度，优先作用在低饱和区域）,
   "temperature": -100 到 100（正数偏暖）,
   "tint": -100 到 100（正数偏品红）,
-  "vignette": 0 到 100
+  "vignette": 0 到 100,
+  "grain": 0 到 100（胶片颗粒，没有胶片感需求时给 0）
 }
 
 判断原则：人像优先保肤色（portra_warm）；夜景优先压噪观感（cinematic_blue）；
 食物提高饱和与暖度；逆光/灰雾提对比与暗部；雪景/海边可 bright_airy；
 情绪化的街拍可用 teal_orange；黑白质感场景用 bw_contrast。参数要保守，避免过曝。
+不要输出 curve / hsl / 分离色调，客户端会把曲线与混色保持为当前值。
 """
 
     /** 一次分析请求；失败抛异常，消息可直接展示给用户 */
@@ -227,11 +235,19 @@ object GeminiRetoucher {
             lutId = lutId,
             adjustments = Adjustments(
                 brightness = clamp100(obj.optDouble("brightness", 0.0)),
+                exposure = clamp100(obj.optDouble("exposure", 0.0)),
                 contrast = clamp100(obj.optDouble("contrast", 0.0)),
+                highlights = clamp100(obj.optDouble("highlights", 0.0)),
+                shadows = clamp100(obj.optDouble("shadows", 0.0)),
+                whites = clamp100(obj.optDouble("whites", 0.0)),
+                blacks = clamp100(obj.optDouble("blacks", 0.0)),
                 saturation = clamp100(obj.optDouble("saturation", 0.0)),
+                vibrance = clamp100(obj.optDouble("vibrance", 0.0)),
                 temperature = clamp100(obj.optDouble("temperature", 0.0)),
                 tint = clamp100(obj.optDouble("tint", 0.0)),
-                vignette = clamp100(obj.optDouble("vignette", 0.0)).coerceAtLeast(0f)
+                vignette = clamp100(obj.optDouble("vignette", 0.0)).coerceAtLeast(0f),
+                grain = clamp100(obj.optDouble("grain", 0.0)).coerceAtLeast(0f),
+                grainSize = clamp100(obj.optDouble("grainSize", 35.0)).coerceIn(0f, 100f)
             ),
             model = model
         )
