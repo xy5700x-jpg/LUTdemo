@@ -340,6 +340,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
+     * 用户从「导入 RAW」选择文件：先确认确实是 RAW 容器，再走和普通图片相同的加载流程。
+     * （加载内部会走 RawLoader 解析元数据并提取内嵌预览）
+     */
+    fun onRawSelected(uri: Uri) {
+        viewModelScope.launch {
+            val isRaw = runCatching { manager.isRaw(uri) }.getOrDefault(false)
+            if (isRaw) {
+                loadImage(uri, presetParams = null)
+            } else {
+                postMessage("请选择 RAW 文件（支持 DNG / ARW / CR2 / CR3 / NEF / RAF / ORF / RW2 等）")
+            }
+        }
+    }
+
+    /**
      * 加载图片到编辑区。
      *
      * @param presetParams 非空表示从草稿恢复：完整套用保存的参数（含裁剪 / 修复 / 蒙版）；
@@ -378,6 +393,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             sourcePreview = loaded.bitmap,
                             processed = null,
                             exif = loaded.exif,
+                            rawInfo = loaded.rawInfo,
                             histogram = null,
                             isLoading = false,
                             canUndo = false,
@@ -394,6 +410,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     renderPreview(_state.value.params)
                     refreshLutPreviews()
+                    loaded.rawInfo?.let { info ->
+                        postMessage("已载入 ${info.summary}")
+                    }
                 }
                 .onFailure { error ->
                     _state.update {

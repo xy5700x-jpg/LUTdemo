@@ -1,0 +1,204 @@
+package com.example.lutdemo.core.raw
+
+import android.content.ContentResolver
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.exifinterface.media.ExifInterface
+import com.example.lutdemo.core.BitmapLoader
+import com.example.lutdemo.core.ExifInfo
+import com.example.lutdemo.core.ExifReader
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.nio.channels.FileChannel
+import java.util.Locale
+
+/**
+ * Android 层的 RAW 加载器：把 SAF 的 Uri 落到临时文件 → 内存映射 →
+ * [RawContainer] 解析元数据并挑出分辨率最高的内嵌 JPEG → 解码成 Bitmap。
+ *
+ * 为什么先复制到临时文件：ContentProvider 返回的文件描述符不保证可随机访问 / 可 mmap，
+ * 而 RAW 解析需要在文件里来回定位 IFD 与 JPEG 段。临时文件放在应用私有缓存目录，
+ * 解析完成即删除，不占长期空间，也不需要任何存储权限。
+ *
+ * 预览与导出都走这里：预览解码到 1440px，导出允许到全尺寸（上限与普通图片一致）。
+ */
+object RawLoader {
+
+    /** 交给上层的结果 */
+    data class RawLoaded(
+        val bitmap: Bitmap,
+        val exif: ExifInfo,
+        val info: RawInfo
+    )
+
+    /** 明显不是 RAW 的常见后缀：遇到这些不再读文件头 */
+    private val NON_RAW_EXTENSIONS = setOf(
+        "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif", "tif", "tiff"
+    )
+
+    private val NON_RAW_MIMES = setOf(
+        "image/jpeg", "image/png", "image/webp", "image/gif", "image/bmp",
+        "image/heic", "image/heif", "image/avif", "image/tiff"
+    )
+
+    /**
+     * 判断一个 Uri 是否是需要按 RAW 流程加载的文件。
+     *
+     * 顺序：后缀 → MIME → 文件头魔数。不带后缀、MIME 又是
+     * `application/octet-stream` 的文件（部分文件管理器会这样返回）也能通过魔数识别。
+     */
+    fun isRaw(resolver: ContentResolver, uri: Uri): Boolean {
+        val name = queryDisplayName(resolver, uri)
+        val mime = runCatching { resolver.getType(uri) }.getOrNull()
+        if (RawContainer.kindForName(name) != null) return true
+        if (RawContainer.kindForMime(mime) != null) return true
+        val ext = name?.substringAfterLast('.', "")?.lowercase(Locale.US).orEmpty()
+        if (ext.isNotEmpty() && ext in NON_RAW_EXTENSIONS) return false
+        if (mime != null && mime.lowercase(Locale.US) in NON_RAW_MIMES) return false
+        val header = runCatching {
+            resolver.openInputStream(uri)?.use { input ->
+                val buf = ByteArray(32)
+                val n = input.read(buf)
+                if (n > 0) buf.copyOf(n) else null
+            }
+        }.getOrNull() ?: return false
+        return RawContainer.kindForHeader(header) != null
+    }
+
+    /**
+     * 解析 RAW 并解码出用于编辑 / 导出的位图。
+     *
+     * 按像素数从大到小依次尝试内嵌 JPEG，第一个能解码成功的即采用
+     * （解码失败自动换下一个：比如某些文件里混着无损 JPEG 数据段）。
+     *
+     * @param maxSize 长边上限；null 表示不采样
+     * @param mutable 导出时需要可变位图，省一次拷贝
+     * @return 无法读取 / 没有可用预览 / 预览解码失败时返回 null
+     */
+    suspend fun load(
+        resolver: ContentResolver,
+        uri: Uri,
+        maxSize: Int?,
+        mutable: Boolean = false
+    ): RawLoaded? = withContext(Dispatchers.IO) {
+        val name = queryDisplayName(resolver, uri)
+        val mime = runCatching { resolver.getType(uri) }.getOrNull()
+        var temp: File? = null
+        try {
+            temp = File.createTempFile("raw_", ".bin")
+            resolver.openInputStream(uri)?.use { input ->
+                temp.outputStream().use { output -> input.copyTo(output, 1 shl 20) }
+            } ?: return@withContext null
+
+            RandomAccessFile(temp, "r").use { raf ->
+                val size = raf.length()
+                if (size < 16L || size > Int.MAX_VALUE.toLong()) return@withContext null
+                val mapped = raf.channel.map(FileChannel.MapMode.READ_ONLY, 0, size)
+
+                val headerLen = minOf(32L, size).toInt()
+                val header = ByteArray(headerLen)
+                mapped.duplicate().get(header)
+                val kind = RawContainer.detectKind(name, mime, header)
+                    ?: return@withContext null
+
+                val metadata = runCatching { RawContainer.readMetadata(mapped, kind) }
+                    .getOrElse { RawContainer.Metadata() }
+                val spans = runCatching { RawContainer.findJpegCandidates(mapped) }
+                    .getOrElse { emptyList() }
+
+                for (span in spans) {
+                    val bytes = RawContainer.copyBytes(mapped, span.offset, span.length)
+                    val decoded = decodeJpeg(bytes, span.width, span.height, maxSize, mutable)
+                        ?: continue
+                    val embedded = ExifReader.readFromBytes(bytes)
+                    val orientation = if (embedded.hasAnyMetadata()) {
+                        embedded.orientation
+                    } else {
+                        metadata.orientation
+                    }
+                    val rotated = BitmapLoader.applyOrientation(decoded, orientation, mutable)
+                    val info = RawInfo(
+                        kind = kind.label,
+                        rawWidth = metadata.rawWidth,
+                        rawHeight = metadata.rawHeight,
+                        previewWidth = rotated.width,
+                        previewHeight = rotated.height
+                    )
+                    return@withContext RawLoaded(
+                        bitmap = rotated,
+                        exif = mergeExif(metadata, embedded),
+                        info = info
+                    )
+                }
+                null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            null
+        } catch (e: SecurityException) {
+            null
+        } catch (e: RuntimeException) {
+            null
+        } finally {
+            temp?.delete()
+        }
+    }
+
+    /** 用 SOF 里的尺寸算采样率，解码出 JPEG 预览字节 */
+    private fun decodeJpeg(
+        bytes: ByteArray,
+        width: Int,
+        height: Int,
+        maxSize: Int?,
+        mutable: Boolean
+    ): Bitmap? {
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = BitmapLoader.calculateInSampleSize(width, height, maxSize)
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inMutable = mutable
+        }
+        val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        if (mutable && !raw.isMutable) {
+            val copy = raw.copy(Bitmap.Config.ARGB_8888, true)
+            if (copy != null) {
+                raw.recycle()
+                return copy
+            }
+        }
+        return raw
+    }
+
+    /**
+     * 合并 RAW 容器元数据（优先）与内嵌预览 JPEG 的 EXIF（补齐镜头 / ISO 等）。
+     * 返回的 [ExifInfo.orientation] 统一为 NORMAL：位图在加载时已经旋正。
+     */
+    private fun mergeExif(metadata: RawContainer.Metadata, embedded: ExifInfo): ExifInfo =
+        ExifInfo(
+            make = metadata.make ?: embedded.make,
+            model = metadata.model ?: embedded.model,
+            lens = metadata.lens ?: embedded.lens,
+            fNumber = metadata.fNumber ?: embedded.fNumber,
+            exposureTime = metadata.exposureTime ?: embedded.exposureTime,
+            iso = metadata.iso ?: embedded.iso,
+            focalLength = metadata.focalLength ?: embedded.focalLength,
+            dateTime = metadata.dateTime ?: embedded.dateTime,
+            orientation = ExifInterface.ORIENTATION_NORMAL
+        )
+
+    /** 内嵌 JPEG 是否真的带 EXIF（只有 Orientation 不算） */
+    private fun ExifInfo.hasAnyMetadata(): Boolean =
+        make != null || model != null || lens != null || dateTime != null ||
+            fNumber != null || exposureTime != null || iso != null
+
+    private fun queryDisplayName(resolver: ContentResolver, uri: Uri): String? = runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    }.getOrNull()
+}

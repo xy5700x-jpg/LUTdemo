@@ -7,8 +7,11 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
+import com.example.lutdemo.core.ExifInfo
 import java.io.File
 import java.io.IOException
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -45,8 +48,9 @@ object ImageExporter {
      * @param bitmap      要保存的位图
      * @param format      导出格式
      * @param quality     JPEG 质量 0..100（PNG 忽略此参数）
-     * @param exifSource  原始图片 Uri：保留 EXIF 时从这里读取
+     * @param exifSource  原始图片 Uri：保留 EXIF 时从这里读取（RAW 可能读不到，会回退到 exifInfo）
      * @param keepExif    是否保留原始 EXIF（仅 JPEG 有效）
+     * @param exifInfo    已经解析好的拍摄参数；源图 EXIF 缺失的字段用这里补齐（RAW 导出尤其需要）
      * @return 保存结果，包含相册 Uri
      */
     fun save(
@@ -55,7 +59,8 @@ object ImageExporter {
         format: Format,
         quality: Int,
         exifSource: Uri?,
-        keepExif: Boolean
+        keepExif: Boolean,
+        exifInfo: ExifInfo? = null
     ): Result {
         val cacheFile = File(
             context.cacheDir,
@@ -73,8 +78,8 @@ object ImageExporter {
             }
 
             // 2) 可选：把原图 EXIF 写进临时文件（PNG 暂不支持写 EXIF）
-            if (keepExif && format == Format.JPEG && exifSource != null) {
-                runCatching { copyExif(context, exifSource, cacheFile) }
+            if (keepExif && format == Format.JPEG) {
+                runCatching { writeExif(context, exifSource, cacheFile, exifInfo) }
                 // EXIF 写入失败不应阻断导出，直接忽略
             }
 
@@ -121,26 +126,84 @@ object ImageExporter {
     }
 
     /**
-     * 把原图的关键 EXIF 复制到导出文件。
+     * 把拍摄参数写进导出文件。
      *
-     * 注意：方向统一写成 NORMAL，因为旋转已经在解码阶段「烘焙」进像素了。
+     * 1. 先从源图（JPG 等）整组复制关键标签；
+     * 2. 源图读不到（例如 RAW 容器）或个别标签缺失时，用已经解析好的 [ExifInfo] 补齐；
+     * 3. 方向统一写成 NORMAL，因为旋转已经在解码阶段「烘焙」进像素了。
      */
-    private fun copyExif(context: Context, source: Uri, targetFile: File) {
-        val sourceExif = context.contentResolver.openFileDescriptor(source, "r")?.use { pfd ->
-            ExifInterface(pfd.fileDescriptor)
-        } ?: return
+    private fun writeExif(
+        context: Context,
+        source: Uri?,
+        targetFile: File,
+        exifInfo: ExifInfo?
+    ) {
         val targetExif = ExifInterface(targetFile.absolutePath)
 
-        COPIED_TAGS.forEach { tag ->
-            sourceExif.getAttribute(tag)?.let { value ->
-                runCatching { targetExif.setAttribute(tag, value) }
+        if (source != null) {
+            runCatching {
+                val sourceExif = context.contentResolver.openFileDescriptor(source, "r")?.use { pfd ->
+                    ExifInterface(pfd.fileDescriptor)
+                }
+                sourceExif?.let { exif ->
+                    COPIED_TAGS.forEach { tag ->
+                        exif.getAttribute(tag)?.let { value ->
+                            runCatching { targetExif.setAttribute(tag, value) }
+                        }
+                    }
+                }
             }
         }
+
+        if (exifInfo != null) {
+            fun fill(tag: String, value: String?) {
+                if (!value.isNullOrBlank() && targetExif.getAttribute(tag).isNullOrBlank()) {
+                    runCatching { targetExif.setAttribute(tag, value) }
+                }
+            }
+            fill(ExifInterface.TAG_MAKE, exifInfo.make)
+            fill(ExifInterface.TAG_MODEL, exifInfo.model)
+            fill(ExifInterface.TAG_LENS_MODEL, exifInfo.lens)
+            fill(ExifInterface.TAG_F_NUMBER, exifInfo.fNumber?.let(::formatDecimal))
+            fill(ExifInterface.TAG_EXPOSURE_TIME, exifInfo.exposureTime?.let(::formatDecimal))
+            fill(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, exifInfo.iso?.toString())
+            fill(ExifInterface.TAG_FOCAL_LENGTH, exifInfo.focalLength?.let(::formatRational))
+            fill(ExifInterface.TAG_DATETIME_ORIGINAL, exifInfo.dateTime)
+        }
+
         targetExif.setAttribute(
             ExifInterface.TAG_ORIENTATION,
             ExifInterface.ORIENTATION_NORMAL.toString()
         )
         runCatching { targetExif.saveAttributes() }
+    }
+
+    /**
+     * 小数转普通十进制字符串（避免 1.8E-4 这种科学计数法）。
+     *
+     * 注意：ExifInterface 对 FNumber / ExposureTime 等兼容标签会先 Double.parseDouble 再转分数，
+     * 所以这里必须写十进制（"0.004"），不能写 "1/250"，否则会被当成非法值丢弃。
+     */
+    private fun formatDecimal(value: Double): String =
+        BigDecimal.valueOf(value).setScale(7, RoundingMode.HALF_UP)
+            .stripTrailingZeros().toPlainString()
+
+    /**
+     * 焦距等普通 RATIONAL 标签不接受纯小数：ExifInterface 会按字符串猜格式，
+     * 必须写成 "35/1" 这种分数形式才会被识别成 RATIONAL。
+     */
+    private fun formatRational(value: Double): String {
+        val scaled = BigDecimal.valueOf(value).setScale(4, RoundingMode.HALF_UP)
+            .movePointRight(4).toLong()
+        if (scaled <= 0L) return "0/1"
+        var a = scaled
+        var b = 10_000L
+        while (b != 0L) {
+            val t = a % b
+            a = b
+            b = t
+        }
+        return "${scaled / a}/${10_000L / a}"
     }
 
     /** 需要原样搬运的 EXIF 标签 */

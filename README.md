@@ -2,9 +2,9 @@
 
 一个**独立**的 Android 图像处理 App：图片导入 → EXIF 读取 → CUBE 3D LUT → 专业调色（光效 / 曲线 / 混色 / 分级 / 质感）→ 文字水印 → 对比预览 → 导出 JPG / PNG。
 
-同时提供一整套移动端修图工作流：**风格配方**（一键完整风格）、**参考图追色**、**局部蒙版**（线性渐变 / 径向 / 画笔）、**细节**（锐化 / 清晰度 / 去雾 / 降噪）、**胶片氛围**（辉光 / 漏光 / 柔焦 / 色差）、**裁剪 / 拉直 / 透视矫正**、**修复笔**、**留白画框 + EXIF 文字**、**命名快照**、**草稿自动保存**、**预设 / 分享包 zip 导入导出**、**白平衡吸管**、**RGB 直方图**、**撤销 / 重做**、**长按看原图**、**批量套用 / 导出**、**Gemini AI 自动修图**、**崩溃日志**。
+同时提供一整套移动端修图工作流：**风格配方**（一键完整风格）、**参考图追色**、**局部蒙版**（线性渐变 / 径向 / 画笔）、**细节**（锐化 / 清晰度 / 去雾 / 降噪）、**胶片氛围**（辉光 / 漏光 / 柔焦 / 色差）、**裁剪 / 拉直 / 透视矫正**、**修复笔**、**留白画框 + EXIF 文字**、**命名快照**、**草稿自动保存**、**预设 / 分享包 zip 导入导出**、**白平衡吸管**、**RGB 直方图**、**撤销 / 重做**、**长按看原图**、**批量套用 / 导出**、**Gemini AI 自动修图**、**RAW 导入**（DNG / ARW / CR2 / CR3 / NEF / RAF / ORF / RW2 等）、**崩溃日志**。
 
-当前版本**不包含**相机通信、联机拍摄、RAW 解码、云端同步（后续可接索尼 A7C 无线传输的 JPG）。
+当前版本**不包含**相机通信、联机拍摄、RAW 解拜耳（Bayer demosaic）、视频 LUT、云端同步、Ultra HDR（后续可接索尼 A7C 无线传输的 JPG）。
 
 ---
 
@@ -27,6 +27,7 @@
 | 修复 | 本地克隆修复笔：点按污点自动从 2.6 倍半径外取样并羽化覆盖，可撤销 / 清空 | Snapseed 修复、Lightroom 移除（本地版） |
 | LUT | **29 个内置风格**（胶片 / 电影 / 日系 / 氛围 / 黑白 五类，分类筛选 + 当前照片缩略图）、LUT 强度、导入 .cube | 3D LUT 工具、VSCO 滤镜 |
 | 水印 | 自定义文字 / EXIF 模板，颜色、透明度、字号、边距、位置（左上 / 右上 / 左下 / 右下 / 居中） | Snapseed 文字、Dazz 日期水印 |
+| 导入 RAW | 支持 **DNG / ARW / CR2 / CR3 / NEF(NRW) / RAF / ORF / RW2 / PEF / SRW** 等常见 RAW；解析容器元数据（机型 / 镜头 / 光圈 / 快门 / ISO / 焦距 / 时间），提取内嵌最高分辨率 JPEG 预览用于编辑与导出 | Lightroom 移动版 RAW 导入 |
 
 预览与导出：
 
@@ -36,6 +37,7 @@
 - **撤销 / 重做**（最多 60 步，滑块连续拖动 / 拖曲线按 450ms 合并成一步）
 - **导出**：JPG（质量 0–100，默认 100）/ PNG，可选保留原始 EXIF，写入相册 `Pictures/LUTDemo`
 - **批量导出**：相册多选 → 每张套用当前参数导出，页面顶部显示进度，可取消；快照列表里「批量」可直接把某个快照套到多张图
+- **RAW 导入**：顶部「导入 RAW」通过系统文件选择器选 RAW 文件；预览下方显示 `RAW · 类型 · 画幅 · 内嵌预览` 与拍摄参数摘要；导出 JPEG 时用解析到的拍摄参数补齐 EXIF
 - **草稿自动保存**：参数 / 图片变化 800ms 后自动写入 `files/draft.json`，下次启动询问是否恢复
 - **AI 修图**：填入 Gemini 免费 Key，模型看图只回 JSON 参数（含曝光 / 高光 / 阴影 / 白色 / 黑色 / 自然饱和度 / 颗粒等），本机套用出图
 
@@ -51,7 +53,7 @@
 | JDK | 17 |
 
 依赖只有 Compose（BOM 2024.09.03）、`androidx.exifinterface`、`kotlinx-serialization-json`，
-**没有任何第三方图像处理 SDK**：3D LUT、曲线、混色、分级、颗粒全部是自研像素管线。
+**没有任何第三方图像处理 SDK**：3D LUT、曲线、混色、分级、颗粒、RAW 容器解析与内嵌预览提取全部是自研实现。
 
 ## 3. 构建与运行
 
@@ -69,7 +71,7 @@
 处理顺序（与 Lightroom 的调整顺序基本一致）：
 
 ```
-解码 + EXIF 旋正
+解码 + EXIF 旋正（RAW：解析容器元数据 + 提取内嵌最高清 JPEG 预览）
   → 修复笔（源图坐标，局部克隆）
   → 几何变换：裁剪 → 拉直（cover 放大）→ 透视矫正 → 90° 旋转 / 翻转
   → 3D LUT（三线性插值 + 强度混合）
@@ -94,6 +96,7 @@
 - **几何变换**（`GeometryTransformer`）：裁剪矩形归一化保存；拉直按旋转后覆盖画幅计算放大倍率；透视用 `Matrix.setPolyToPoly` 四点映射，越界区域自然裁掉不露黑边。
 - **修复笔**（`HealProcessor`）：每个修复点只读写局部小块，先快照源区域再羽化混合，目标与源重叠时不会「自己污染自己」。
 - **参考图追色**（`ColorMatcher`）：参考图解码到 96px 统计均值 / 亮度标准差 / 平均饱和度，按亮度比推曝光（EV）、按 R-B 差推色温、按 G 偏差推色调、按标准差比推对比度、按饱和度比推饱和度，结果全部夹到 ±100。
+- **RAW 解析**（`RawContainer`，纯 Kotlin）：TIFF 系容器（DNG / CR2 / NEF / ARW / ORF / RW2 / PEF / SRW）走 IFD 树读元数据；CR3 解 ISO BMFF 里的 `CMT1` / `CMT2` 内嵌 TIFF 块；RAF 的拍摄参数由内嵌预览 JPEG 的 EXIF 补齐；预览统一在整文件里按 JPEG 段结构（SOI → 段 → SOS 熵数据 → EOI）扫描，按 SOF 宽高挑最大的一张，25MB 的 ARW 在桌面 JVM 约 30ms。只接受 8bit 基线 / 扩展 / 渐进 JPEG，DNG 里 12bit 无损 JPEG 的拜耳数据（SOF3）会被跳过。
 
 ## 5. 内置风格配方
 
@@ -205,7 +208,44 @@ python3 tools/generate_luts.py --check
 支持标准 `.cube` 的子集：`TITLE`、`LUT_3D_SIZE`、`LUT_1D_SIZE`（存在时自动跳过 1D 数据段）、
 `DOMAIN_MIN` / `DOMAIN_MAX`、`#` 注释。解析失败会在 Snackbar 里给出具体原因（例如数据行数不匹配）。
 
-## 7. 手工测试清单
+## 7. RAW 支持
+
+Android 系统没有开放 RAW 解拜耳 API，第三方解拜耳库又多是带 JNI 的大型原生库；本模块只依赖自研的纯 Kotlin 容器解析（`core/raw/RawContainer.kt`，约 680 行），**不引入任何新依赖**。
+
+**支持的容器**
+
+| 系列 | 格式 | 元数据来源 | 预览来源 |
+| --- | --- | --- | --- |
+| 开放 / TIFF 系 | DNG、CR2、NEF / NRW、ARW、ORF、RW2、PEF、SRW 等 | TIFF IFD + Exif IFD（DNG 额外读 `DefaultCropSize`） | 整文件扫描最大内嵌 JPEG |
+| 佳能 CR3 | CR3（ISO BMFF） | `moov` 内 `CMT1`（IFD0）与 `CMT2`（Exif IFD） | 整文件扫描最大内嵌 JPEG |
+| 富士 RAF | RAF | 内嵌预览 JPEG 的 EXIF（没有时留空） | 整文件扫描最大内嵌 JPEG |
+
+**工作方式**
+
+1. 「导入 RAW」走 SAF 文件选择器（`*/*`，兼容各家文件管理器对 RAW MIME 的差异），文件先复制到应用缓存临时目录再 mmap，解析完立即删除，不需要存储权限。
+2. 元数据：机型、镜头、光圈、快门、ISO、焦距、拍摄时间、方向；预览区下方显示 `RAW · 类型 · 画幅 W×H · 内嵌预览 W×H`（画幅与预览尺寸相同时不重复显示）。
+3. 预览：扫描文件里所有结构完整的 8bit JPEG（基线 / 扩展 / 渐进），按 SOF 像素数从大到小依次尝试解码，第一张能解码的作为编辑底图；像素方向优先取预览 JPEG 自带的 EXIF Orientation，没有 EXIF 时取 RAW 容器的方向。
+4. 导出：重新从 RAW 提取同尺寸预览走完整调色管线；导出 JPEG 时，如果源图 EXIF 读不到（RAW 容器），就用解析出的拍摄参数补齐 `Make / Model / LensModel / FNumber / ExposureTime / ISO / FocalLength / DateTimeOriginal`（`ExifInterface` 对 `FNumber` / `ExposureTime` 要求十进制字符串，代码里专门做了小数格式化）。
+5. 导出/预览共用 `RawLoader.load(maxSize)`，预览 1440px、导出上限 8000px，与普通图片一致。
+
+**实测样本**（真实相机 RAW，仅本地验证、不提交到仓库）
+
+| 样本 | 解析结果 |
+| --- | --- |
+| Sony ARW（25MB） | 扫描 32ms；`SONY / NEX-VG900E / 100mm F2.8 Macro / f/5.6 1/100s ISO100`；内嵌预览 1616×1080 |
+| Canon CR2（9MB） | `Canon EOS DIGITAL REBEL XTi / f/10 ISO100`；内嵌预览 1936×1288 |
+| Nikon NEF（11MB） | `NIKON D3S / f/1.4 ISO3200`；内嵌预览 4256×2832（全尺寸） |
+| Canon CR3（R6） | `Canon EOS R6 / RF70-200mm F2.8 L IS USM / f/25 0.25s ISO100`；内嵌预览 1620×1080 |
+| iPhone DNG（裁掉预览的样本） | 元数据完整：`Apple iPhone 12 Pro / 4.2mm f/1.6`、4032×3024；无预览时按预期报错 |
+
+**边界**
+
+- 这是「RAW 容器解析 + 内嵌预览」方案，**不是解拜耳**：色彩观感来自相机 / 手机写入的机内渲染，优点是与机内直出接近、速度快；代价是达不到预览分辨率以外的细节（例如部分索尼 ARW 只内嵌 1616×1080，导出也只有这个尺寸）。
+- 少量 RAW 转换工具导出的线性 DNG 如果没有内嵌 JPEG 预览，会提示「未找到可用的内嵌 JPEG 预览」，暂不支持显示。
+- Sigma X3F 未找到标准 JPEG 预览时同样会提示无法解析。
+- RAW 不支持批量导出（系统 Photo Picker 不会列出 RAW），也不支持参考图追色直接选 RAW。
+
+## 8. 手工测试清单
 
 1. 启动 App → 「选择图片」挑一张带 EXIF 的 JPG。预览区出现画面，下方显示相机 / 镜头 / 光圈 / 快门 / ISO 摘要。
 2. 「预设」→ 点任意风格配方 → 画面整体风格变化；点「撤销」应回到套用前，再点「重做」恢复。
@@ -231,15 +271,20 @@ python3 tools/generate_luts.py --check
 22. 「预设」→「导出分享包 zip」/「导入分享包 zip」：换一台设备（或清数据后）导入应自动带上 LUT；未打包 LUT 时只恢复参数。
 23. 调色后直接杀掉 App 再启动 → 弹出「恢复上次的编辑？」，点「恢复」应回到上次的参数与图片；点「放弃」不再提示。
 24. 全部新参数组合后导出 24MP 大图，确认无 OOM、耗时在数秒级、预览与导出观感一致。
+25. 「导入 RAW」→ 在系统文件选择器选一个 `.dng` / `.arw` / `.cr2` / `.cr3` / `.nef` / `.raf` 文件 → 预览区下方出现 `RAW · 类型 · 画幅 · 内嵌预览` 与机型 / 镜头 / 光圈 / 快门 / ISO 摘要；套用一个 LUT 并导出 JPG，在相册查看导出图的 EXIF 是否带拍摄参数；通过「导入 RAW」选一个 JPG 或 `.cube` 应提示「请选择 RAW 文件」。
 
-## 8. 代码结构
+## 9. 代码结构
 
 ```
 core/
 ├── ImageProcessManager.kt       // 门面：加载 / 导入 LUT / 渲染 / 导出（含线程切换、分条处理）
 ├── GeometryTransformer.kt       // 裁剪 / 拉直 / 透视 / 旋转 / 翻转位图（预览与导出共用）
-├── ExifInfo.kt / ExifReader.kt  // EXIF 数据类与读取
+├── ExifInfo.kt / ExifReader.kt  // EXIF 数据类与读取（含从内存字节读取内嵌预览 EXIF）
 ├── BitmapLoader.kt              // 采样解码（防 OOM）+ 按 EXIF 方向旋正
+├── raw/
+│   ├── RawContainer.kt          // 纯 Kotlin：RAW 类型识别 / TIFF IFD / CR3 CMT / JPEG 预览扫描与提取
+│   ├── RawLoader.kt             // Android 层：缓存临时文件 mmap → 解码预览 → 合并 EXIF → 旋正
+│   └── RawInfo.kt               // 界面展示用 RAW 摘要
 ├── lut/                         // CubeLut / CubeLutParser / LutProcessor / BuiltInLuts（清单由脚本生成）
 ├── adjust/
 │   ├── ToneLutBuilder.kt        // 白平衡/曝光/影调/对比度/亮度/曲线 → 三通道 256 级 LUT
@@ -285,7 +330,7 @@ ui/
 tools/
 └── generate_luts.py             // 生成内置 LUT (.cube) 与 BuiltInLuts.kt，--check 可校验是否最新
 
-## 9. 性能与内存约定
+## 10. 性能与内存约定
 
 - 预览图长边限制 **1440px**（`ImageProcessManager.PREVIEW_MAX_SIZE`），滑块实时可接受；参数变化经 100ms 防抖后只渲染最新一次。
 - 导出按**原图分辨率**处理，只在长边 > 8000px 时兜底降采样；按横条处理（约 200 万像素一条），峰值内存 ≈ 位图 + 一条缓冲（约 8MB）。
@@ -294,15 +339,16 @@ tools/
 - LUT 解析结果按路径缓存（`ConcurrentHashMap`），不会每次渲染都重新读文件。
 - 所有耗时操作在 `Dispatchers.IO` / `Dispatchers.Default`。
 - 撤销栈最多 60 步参数快照；450ms 内的连续参数变化合并成一步，避免拖动滑块刷爆内存。
+- RAW 加载会把原文件复制到临时目录再 mmap，解析完成即删；扫描按 256KB 分块做字节匹配，25MB 文件在桌面 JVM 约 30ms，手机端为数百毫秒级。
 
-## 10. 水印模板占位符
+## 11. 水印模板占位符
 
 `{model}` `{make}` `{lens}` `{aperture}` `{shutter}` `{iso}` `{focal}` `{date}`
 
 规则：用 `|` 分段；某段里的占位符**全部**取不到值时整段丢弃；未知占位符原样保留以便发现拼写错误。
 字号与边距按图片短边百分比换算，预览与全尺寸导出视觉一致。
 
-## 11. 单元测试
+## 12. 单元测试
 
 ```bash
 ./gradlew :app:testDebugUnitTest
@@ -332,10 +378,13 @@ tools/
 | `FrameRendererTest` | 画框版面尺寸、底部留白、关闭与极端百分比夹取 |
 | `PresetPackageTest` | zip 打包 / 解包（含 LUT）、文件名清理、非法包报错、快照与草稿编解码 |
 | `BuiltInLutsTest` | 清单 id / 资源名唯一、分类合法、29 个 `.cube` 均可解析且输出落在 0..1、黑白模板近似灰阶、每个风格都确实改变了颜色 |
+| `RawContainerTest` | 后缀 / MIME / 魔数识别、小端与大端 TIFF 元数据、DNG DefaultCropSize / CFA 画幅回退、CR3 的 CMT1/CMT2 解析、内嵌 JPEG 最大候选挑选、EXIF 内嵌缩略图跳过、无损 / 截断 JPEG 拒绝、跨 256KB 分块扫描、越界保护 |
 
-## 12. 边界与已知限制
+## 13. 边界与已知限制
 
-- 只处理 JPG / PNG（其它能被系统解码的格式顺带可用，但未做测试）；不支持 ARW / RAW。
+- 普通图片支持 JPG / PNG（WebP / HEIF 等能被系统解码的格式顺带可用，但未逐一测试）；RAW 支持见第 7 节，走内嵌 JPEG 预览，不做解拜耳。
+- RAW 的导出分辨率受内嵌预览限制（如部分 ARW 只有 1616×1080）；没有内嵌预览的 DNG / X3F 文件无法显示。RAW 的镜头字段依赖容器 / 预览 EXIF，部分机型写在厂商 MakerNote 里读不到。
+- RAW 导入只能单张选择（系统 Photo Picker 不列出 RAW，所以不做多选批量）；草稿里的 RAW Uri 依赖系统授予的持久读权限，文件被移动 / 清理后草稿恢复会失败。
 - 不做相机 Wi-Fi、PTP、蓝牙、FTP、图库管理。
 - 导出 PNG 时不写 EXIF（Android 平台对 PNG EXIF 支持有限）。
 - 曲线 / 混色 / 分级为 CPU 逐像素实现，24MP 原图导出会慢至数秒级；预览因 1440px + 防抖仍然实时。

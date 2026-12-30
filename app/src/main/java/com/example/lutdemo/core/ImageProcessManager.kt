@@ -15,6 +15,8 @@ import com.example.lutdemo.core.lut.CubeLut
 import com.example.lutdemo.core.lut.CubeLutParser
 import com.example.lutdemo.core.lut.LutProcessor
 import com.example.lutdemo.core.params.EditParams
+import com.example.lutdemo.core.raw.RawInfo
+import com.example.lutdemo.core.raw.RawLoader
 import com.example.lutdemo.core.watermark.FrameRenderer
 import com.example.lutdemo.core.watermark.WatermarkRenderer
 import kotlinx.coroutines.Dispatchers
@@ -50,8 +52,15 @@ class ImageProcessManager(private val context: Context) {
         private const val BAND_PIXELS = 2_000_000
     }
 
-    /** 加载结果：编辑用的预览位图 + EXIF */
-    data class LoadedImage(val bitmap: Bitmap, val exif: ExifInfo)
+    /**
+     * 加载结果：编辑用的预览位图 + EXIF。
+     * 来源是 RAW 时 [rawInfo] 非空，界面据此显示 RAW 类型与内嵌预览尺寸。
+     */
+    data class LoadedImage(
+        val bitmap: Bitmap,
+        val exif: ExifInfo,
+        val rawInfo: RawInfo? = null
+    )
 
     /** 导入结果：LUT 已落盘到私有目录，后续只依赖 [path] */
     data class ImportedLut(val path: String, val name: String, val lut: CubeLut)
@@ -166,14 +175,30 @@ class ImageProcessManager(private val context: Context) {
     private val lutCache = ConcurrentHashMap<String, CubeLut>()
 
     /**
+     * 判断 Uri 是否为 RAW 文件（DNG / ARW / CR2 / CR3 / NEF / RAF / ORF / RW2 等）。
+     * 供界面在用户从「导入 RAW」选文件后做校验。
+     */
+    suspend fun isRaw(uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        RawLoader.isRaw(context.contentResolver, uri)
+    }
+
+    /**
      * 加载图片用于编辑：解码到预览尺寸并按 EXIF 方向旋正，同时读取拍摄参数。
+     *
+     * RAW 文件走 [RawLoader]：解析容器元数据并提取内嵌最高分辨率 JPEG 预览；
+     * 其它格式走系统 BitmapFactory（JPG / PNG / WebP / HEIF 等）。
      *
      * @throws IOException 无法解码时抛出
      */
     suspend fun loadForEditing(uri: Uri): LoadedImage = withContext(Dispatchers.IO) {
+        if (RawLoader.isRaw(context.contentResolver, uri)) {
+            val raw = RawLoader.load(context.contentResolver, uri, PREVIEW_MAX_SIZE)
+                ?: throw IOException("无法解析该 RAW 文件（未找到可用的内嵌 JPEG 预览）")
+            return@withContext LoadedImage(raw.bitmap, raw.exif, raw.info)
+        }
         val exif = ExifReader.read(context, uri)
         val bitmap = BitmapLoader.decode(context.contentResolver, uri, PREVIEW_MAX_SIZE)
-            ?: throw IOException("无法解码该图片（仅支持 JPG / PNG）")
+            ?: throw IOException("无法解码该图片（支持 JPG / PNG / WebP / RAW）")
         LoadedImage(bitmap, exif)
     }
 
@@ -227,14 +252,21 @@ class ImageProcessManager(private val context: Context) {
         quality: Int,
         keepExif: Boolean
     ): ImageExporter.Result {
+        val resolver = context.contentResolver
+        val isRaw = withContext(Dispatchers.IO) { RawLoader.isRaw(resolver, sourceUri) }
         val decoded = withContext(Dispatchers.IO) {
-            BitmapLoader.decode(
-                resolver = context.contentResolver,
-                uri = sourceUri,
-                maxSize = EXPORT_MAX_SIZE,
-                mutable = true
-            )
-        } ?: throw IOException("无法解码原图")
+            // RAW 导出同样解码内嵌预览，但目标尺寸放宽到与普通图片相同的上限
+            if (isRaw) {
+                RawLoader.load(resolver, sourceUri, EXPORT_MAX_SIZE, mutable = true)?.bitmap
+            } else {
+                BitmapLoader.decode(
+                    resolver = resolver,
+                    uri = sourceUri,
+                    maxSize = EXPORT_MAX_SIZE,
+                    mutable = true
+                )
+            }
+        } ?: throw IOException(if (isRaw) "无法解码 RAW 预览" else "无法解码原图")
 
         val source = withContext(Dispatchers.Default) {
             // 修复笔基于「几何变换之前」的源图坐标，所以先在解码结果上做局部修复
@@ -255,7 +287,9 @@ class ImageProcessManager(private val context: Context) {
                     format = format,
                     quality = quality,
                     exifSource = sourceUri,
-                    keepExif = keepExif
+                    keepExif = keepExif,
+                    // RAW 容器读不到 EXIF，用加载时解析好的拍摄参数补齐
+                    exifInfo = exif
                 )
             }
         } finally {
@@ -351,7 +385,12 @@ class ImageProcessManager(private val context: Context) {
      * 分析一张图片的整体色彩统计（参考图追色用）。解码到 96px 小图，速度快、内存小。
      */
     suspend fun imageStats(uri: Uri): ColorMatcher.ImageStats? = withContext(Dispatchers.IO) {
-        val bitmap = BitmapLoader.decode(context.contentResolver, uri, 96) ?: return@withContext null
+        val resolver = context.contentResolver
+        val bitmap = if (RawLoader.isRaw(resolver, uri)) {
+            RawLoader.load(resolver, uri, 96)?.bitmap
+        } else {
+            BitmapLoader.decode(resolver, uri, 96)
+        } ?: return@withContext null
         try {
             val pixels = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)

@@ -7,6 +7,7 @@ import com.example.lutdemo.core.image.HistogramData
 import com.example.lutdemo.core.lut.BuiltInLuts
 import com.example.lutdemo.core.params.EditParams
 import com.example.lutdemo.core.params.Snapshot
+import com.example.lutdemo.core.raw.RawInfo
 
 /** 一个内置风格的预览（缩略图已套好该风格） */
 data class LutPreview(
@@ -55,6 +56,8 @@ data class EditorUiState(
     val sourcePreview: Bitmap? = null,
     val processed: Bitmap? = null,
     val exif: ExifInfo? = null,
+    /** 当前图片来自 RAW 时的容器类型与内嵌预览信息；普通图片为 null */
+    val rawInfo: RawInfo? = null,
     val params: EditParams = EditParams(),
     val lutPreviews: List<LutPreview> = emptyList(),
     /** 风格画廊第一格「原图」的缩略图 */

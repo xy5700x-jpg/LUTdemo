@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
+import java.io.ByteArrayInputStream
 
 /**
  * EXIF 读取器。
@@ -26,6 +27,16 @@ object ExifReader {
             resolver.openFileDescriptor(uri, "r")?.use { pfd ->
                 parse(ExifInterface(pfd.fileDescriptor))
             }
+        }.getOrNull() ?: ExifInfo.EMPTY
+    }
+
+    /**
+     * 从内存中的图片字节读取 EXIF（RAW 内嵌的 JPEG 预览用）。
+     * 解析失败时返回 [ExifInfo.EMPTY]。
+     */
+    fun readFromBytes(bytes: ByteArray): ExifInfo {
+        return runCatching {
+            parse(ExifInterface(ByteArrayInputStream(bytes)))
         }.getOrNull() ?: ExifInfo.EMPTY
     }
 

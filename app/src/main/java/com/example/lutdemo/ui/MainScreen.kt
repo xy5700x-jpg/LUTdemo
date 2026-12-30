@@ -1,11 +1,15 @@
 package com.example.lutdemo.ui
 
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -83,7 +88,7 @@ private data class BatchOptions(
  *
  * 布局参考 Lightroom 移动端：上方预览 + 对比交互，下方一排工具分页，每页只显示当前工具的面板。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MainScreen(viewModel: EditorViewModel = viewModel()) {
     val state by viewModel.state.collectAsState()
@@ -102,6 +107,23 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
     val pickImage = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri -> uri?.let(viewModel::onImageSelected) }
+
+    // RAW 文件：系统相册通常不显示 RAW，走 SAF 文件选择器（*/* 兼容各家文件管理器对 RAW MIME 的差异）
+    val context = LocalContext.current
+    val pickRaw = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let { picked ->
+            // 尽量拿到持久读权限，这样退出重开后草稿恢复还能重新读取同一个 RAW
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    picked,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            viewModel.onRawSelected(picked)
+        }
+    }
 
     // 本地文件选择（SAF，用来选 .cube）
     val pickLut = rememberLauncherForActivityResult(
@@ -174,7 +196,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "LUT · 曲线 · 局部 · 细节 · 胶片 · 裁剪 · 修复 · 画框",
+                        text = "LUT · 曲线 · 局部 · 细节 · 胶片 · 裁剪 · 修复 · 画框 · RAW",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -184,46 +206,53 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 TextButton(onClick = viewModel::resetParams) { Text("重置") }
             }
 
-            // 第一行操作：选图 / 导入 LUT / AI
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // 操作按钮：按钮较多，用 FlowRow 自动换行（窄屏 / 大字体不会挤出屏幕）
+            val actionPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Button(
                     onClick = {
                         pickImage.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
-                    modifier = Modifier.weight(1f)
+                    contentPadding = actionPadding
                 ) { Text("选择图片") }
 
                 OutlinedButton(
+                    onClick = { pickRaw.launch(arrayOf("*/*")) },
+                    contentPadding = actionPadding
+                ) { Text("导入 RAW") }
+
+                OutlinedButton(
                     onClick = { pickLut.launch(arrayOf("*/*")) },
-                    modifier = Modifier.weight(1f)
+                    contentPadding = actionPadding
                 ) { Text("导入 LUT") }
 
                 OutlinedButton(
                     onClick = viewModel::onAiRetouch,
                     enabled = !state.aiLoading,
-                    modifier = Modifier.weight(1f)
+                    contentPadding = actionPadding
                 ) { Text(if (state.aiLoading) "AI…" else "AI 修图") }
-            }
 
-            // 第二行操作：导出 / 批量导出 / 直方图开关
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = { showExportDialog = true },
                     enabled = state.imageUri != null,
-                    modifier = Modifier.weight(1f)
+                    contentPadding = actionPadding
                 ) { Text("导出") }
 
                 OutlinedButton(
                     onClick = { showBatchDialog = true },
                     enabled = !state.batchRunning,
-                    modifier = Modifier.weight(1f)
+                    contentPadding = actionPadding
                 ) { Text("批量导出") }
 
                 OutlinedButton(
                     onClick = viewModel::toggleHistogram,
-                    modifier = Modifier.weight(1f)
+                    contentPadding = actionPadding
                 ) { Text(if (state.showHistogram) "直方图 开" else "直方图 关") }
             }
 
@@ -293,6 +322,14 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                         tapHint = tapHint,
                         onTap = onCanvasTap
                     )
+                    state.rawInfo?.let { info ->
+                        Text(
+                            text = info.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     ExifSummary(state.exif)
                     state.aiSummary?.let { summary ->
                         Text(
@@ -496,7 +533,7 @@ private fun EmptyHint() {
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
-                text = "点击「选择图片」开始（支持 JPG / PNG）",
+                text = "点击「选择图片」或「导入 RAW」开始（支持 JPG / PNG / WebP / RAW）",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
