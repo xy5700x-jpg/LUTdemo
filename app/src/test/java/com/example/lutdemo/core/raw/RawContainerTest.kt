@@ -398,6 +398,11 @@ class RawContainerTest {
         val tiny = RawInfo("NEF", 6000, 4000, 320, 240)
         assertTrue(tiny.lowResolution)
         assertTrue(tiny.summary.endsWith("（预览分辨率偏低）"))
+
+        // DNG 原生解码：显示原生解码尺寸，且不会被当成「低分辨率预览」
+        val native = RawInfo("DNG", 4032, 3024, 4032, 3024, nativeDecode = true)
+        assertEquals("RAW · DNG · 原生解码 4032×3024", native.summary)
+        assertFalse(native.lowResolution)
     }
 
     // ------------------------------------------------------------------ 测试辅助

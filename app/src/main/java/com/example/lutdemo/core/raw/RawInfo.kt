@@ -6,24 +6,30 @@ package com.example.lutdemo.core.raw
  * @param kind          RAW 容器类型，如 DNG / ARW / CR2 / NEF / RAF
  * @param rawWidth      容器里记录的 RAW 画幅宽（DNG 取 DefaultCropSize，其它取 CFA IFD 的宽高；可能含边缘）
  * @param rawHeight     容器里记录的 RAW 画幅高
- * @param previewWidth  实际用于编辑的内嵌预览宽（已按方向旋正）
- * @param previewHeight 实际用于编辑的内嵌预览高
+ * @param previewWidth  实际用于编辑的位图宽（已按方向旋正）
+ * @param previewHeight 实际用于编辑的位图高
+ * @param nativeDecode  是否走的 DNG 原生解码（false 表示内嵌 JPEG 预览）
  */
 data class RawInfo(
     val kind: String,
     val rawWidth: Int? = null,
     val rawHeight: Int? = null,
     val previewWidth: Int = 0,
-    val previewHeight: Int = 0
+    val previewHeight: Int = 0,
+    val nativeDecode: Boolean = false
 ) {
-    /** 内嵌预览长边太小（小于 1024px）时提醒用户 */
+    /** 内嵌预览长边太小（小于 1024px）时提醒用户；原生解码没有这个问题 */
     val lowResolution: Boolean
-        get() = maxOf(previewWidth, previewHeight) in 1 until 1024
+        get() = !nativeDecode && maxOf(previewWidth, previewHeight) in 1 until 1024
 
     /** 预览区下方展示的一行说明 */
     val summary: String
         get() = buildString {
             append("RAW · ").append(kind)
+            if (nativeDecode) {
+                append(" · 原生解码 ").append(previewWidth).append('×').append(previewHeight)
+                return@buildString
+            }
             val hasRawSize = rawWidth != null && rawHeight != null && rawWidth > 0 && rawHeight > 0
             // RAW 画幅与预览尺寸完全相同时不重复展示（例如内嵌的就是全尺寸预览）
             val sameAsPreview = hasRawSize && rawWidth == previewWidth && rawHeight == previewHeight

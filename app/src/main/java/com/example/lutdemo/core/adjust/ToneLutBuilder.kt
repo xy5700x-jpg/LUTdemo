@@ -27,6 +27,91 @@ object ToneLutBuilder {
         val b: IntArray
     )
 
+    /** 浮点高精度查找表：每通道 [FLOAT_TABLE_SIZE] 个采样，值为 0f..1f（输入输出都是 0..1） */
+    class FloatChannelLuts(
+        val r: FloatArray,
+        val g: FloatArray,
+        val b: FloatArray
+    )
+
+    /** 浮点表分辨率：4097 点保证插值误差远小于 8bit 量化误差 */
+    const val FLOAT_TABLE_SIZE = 4097
+
+    /** 根据参数生成浮点高精度三通道 LUT（供浮点管线使用，避免 8bit 中间量化） */
+    fun buildFloat(params: EditParams): FloatChannelLuts {
+        val adj = params.adjustments
+        val master = if (ToneCurve.isIdentityPoints(params.toneCurve.master)) null
+        else CurveMath.table(params.toneCurve.master)
+        val redCurve = if (ToneCurve.isIdentityPoints(params.toneCurve.red)) null
+        else CurveMath.table(params.toneCurve.red)
+        val greenCurve = if (ToneCurve.isIdentityPoints(params.toneCurve.green)) null
+        else CurveMath.table(params.toneCurve.green)
+        val blueCurve = if (ToneCurve.isIdentityPoints(params.toneCurve.blue)) null
+        else CurveMath.table(params.toneCurve.blue)
+
+        return FloatChannelLuts(
+            r = buildChannelFloat(0, adj, master, redCurve),
+            g = buildChannelFloat(1, adj, master, greenCurve),
+            b = buildChannelFloat(2, adj, master, blueCurve)
+        )
+    }
+
+    /** 在浮点表上线性插值采样：x 为 0..1，返回 0..1 */
+    fun sample(table: FloatArray, x: Float): Float {
+        if (table.isEmpty()) return x
+        if (x <= 0f) return table[0]
+        if (x >= 1f) return table[table.size - 1]
+        val pos = x * (table.size - 1)
+        val i = pos.toInt().coerceAtMost(table.size - 2)
+        val frac = pos - i
+        return table[i] + (table[i + 1] - table[i]) * frac
+    }
+
+    private fun buildChannelFloat(
+        channel: Int,
+        adj: Adjustments,
+        master: FloatArray?,
+        channelCurve: FloatArray?
+    ): FloatArray {
+        val out = FloatArray(FLOAT_TABLE_SIZE)
+        val wb = whiteBalanceOffset(channel, adj)
+        val exposureGain = 2f.pow(adj.exposure / 100f * 2f)
+        val contrast = 1f + adj.contrast / 100f
+        val brightnessOffset = adj.brightness / 100f * (80f / 255f)
+        val highlights = adj.highlights / 100f
+        val shadows = adj.shadows / 100f
+        val whites = adj.whites / 100f
+        val blacks = adj.blacks / 100f
+        val last = (FLOAT_TABLE_SIZE - 1).toFloat()
+
+        for (i in 0 until FLOAT_TABLE_SIZE) {
+            var x = i / last
+            x = (x + wb).coerceIn(0f, 1f)
+            x = (x * exposureGain).coerceIn(0f, 1f)
+            if (highlights != 0f) {
+                x = applyRange(x, highlights, bell(x, 0.45f, 1f), upScale = 0.55f, downScale = 0.30f)
+            }
+            if (shadows != 0f) {
+                x = applyRange(x, shadows, bell(x, 0f, 0.6f), upScale = 0.60f, downScale = 0.60f)
+            }
+            if (whites != 0f) {
+                x = applyRange(x, whites, smoothStep(0.55f, 1f, x), upScale = 0.50f, downScale = 0.25f)
+            }
+            if (blacks != 0f) {
+                x = applyRange(x, blacks, bell(x, 0f, 0.45f), upScale = 0.55f, downScale = 0.60f)
+            }
+            if (contrast != 1f) x = (x - 0.5f) * contrast + 0.5f
+            if (brightnessOffset != 0f) x += brightnessOffset
+            x = x.coerceIn(0f, 1f)
+            if (master != null) x = CurveMath.sample(master, x)
+            if (channelCurve != null) x = CurveMath.sample(channelCurve, x)
+            x = x.coerceIn(0f, 1f)
+            if (i > 0 && x < out[i - 1]) x = out[i - 1]
+            out[i] = x
+        }
+        return out
+    }
+
     /** 根据参数生成三通道 LUT；当色调参数全为中性且没有曲线时返回恒等表 */
     fun build(params: EditParams): ChannelLuts {
         val adj = params.adjustments

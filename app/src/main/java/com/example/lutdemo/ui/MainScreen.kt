@@ -408,8 +408,9 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
         ExportDialog(
             title = "导出图片",
             confirmLabel = "导出",
-            note = "按原图分辨率导出（长边超过 8000px 才会兜底降采样）；" +
-                "JPG 质量 100 已接近无损，要真正无损请选 PNG。",
+            note = "未做任何编辑且格式一致时，直接无损复制原文件（不重新压缩）；" +
+                "有编辑时按原图分辨率渲染，仅内存不足时兜底降采样。" +
+                "JPG 为有损格式，要完全无损请选 PNG。",
             onDismiss = { showExportDialog = false },
             onConfirm = { format, quality, keepExif ->
                 showExportDialog = false

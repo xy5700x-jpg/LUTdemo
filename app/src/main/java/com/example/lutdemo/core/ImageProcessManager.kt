@@ -4,10 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
-import com.example.lutdemo.core.adjust.ColorGrader
 import com.example.lutdemo.core.adjust.ColorMatcher
+import com.example.lutdemo.core.adjust.FloatColorPipeline
 import com.example.lutdemo.core.adjust.HealProcessor
-import com.example.lutdemo.core.adjust.LocalMaskApplier
 import com.example.lutdemo.core.adjust.SpatialEffects
 import com.example.lutdemo.core.export.ImageExporter
 import com.example.lutdemo.core.lut.BuiltInLuts
@@ -32,9 +31,13 @@ import java.util.concurrent.ConcurrentHashMap
  * 所有耗时操作都在内部切换到 IO / Default 线程，调用方（ViewModel）可直接在
  * 主线程 suspend 调用，不会卡 UI。
  *
- * 管线顺序：
- * 解码(含 EXIF 旋正) → 几何变换(旋转/翻转) → 3D LUT(按强度混合)
- * → 调色管线(色调 LUT → 曲线 → 饱和度/混色/分级 → 颗粒 → 暗角) → 文字水印 → 编码保存。
+ * 管线顺序（色彩阶段为高精度浮点，全流程只做一次 8bit 量化）：
+ * 解码(含 EXIF 旋正，全尺寸不降采样) → 几何变换 → 修复笔
+ * → 3D LUT → 色调映射 → 混色/分级 → 漏光 → 颗粒 → 暗角 → 局部蒙版
+ * → 空间细节 → 文字水印 → 画框 → 编码保存。
+ *
+ * 无损策略：未做任何编辑且导出格式与原图一致时直接复制原文件字节；
+ * DNG 走原生解拜耳全分辨率渲染，其余 RAW 取容器内最高分辨率预览。
  */
 class ImageProcessManager(private val context: Context) {
 
@@ -43,8 +46,15 @@ class ImageProcessManager(private val context: Context) {
         const val PREVIEW_MAX_SIZE = 1440
 
         /**
-         * 导出长边上限：**只在极端尺寸时兜底**（>8000px，约 6400 万像素以上）。
-         * 相机常见 24MP（6000×4000）完全按原分辨率处理，不降采样。
+         * 导出内存兜底尺寸：默认按原分辨率解码（不采样）；只有全尺寸解码抛出
+         * OutOfMemoryError 时才退到这个长边重新解码，并在导出结果里标记 downscaled。
+         * 取 2048 是为了让 12MP 以上的图能真正降下内存（4096 对 4032 宽的图等于没降）。
+         */
+        const val MEMORY_FALLBACK_MAX_SIZE = 2048
+
+        /**
+         * 兼容旧引用的导出上限（仅作为内存兜底参考）：
+         * 相机常见 24MP / 48MP（长边 ≤ 8000）完全按原分辨率处理，不降采样。
          */
         const val EXPORT_MAX_SIZE = 8000
 
@@ -193,7 +203,7 @@ class ImageProcessManager(private val context: Context) {
     suspend fun loadForEditing(uri: Uri): LoadedImage = withContext(Dispatchers.IO) {
         if (RawLoader.isRaw(context.contentResolver, uri)) {
             val raw = RawLoader.load(context.contentResolver, uri, PREVIEW_MAX_SIZE)
-                ?: throw IOException("无法解析该 RAW 文件（未找到可用的内嵌 JPEG 预览）")
+                ?: throw IOException("无法解析该 RAW 文件（DNG 解码失败且未找到可用的内嵌 JPEG 预览）")
             return@withContext LoadedImage(raw.bitmap, raw.exif, raw.info)
         }
         val exif = ExifReader.read(context, uri)
@@ -254,19 +264,36 @@ class ImageProcessManager(private val context: Context) {
     ): ImageExporter.Result {
         val resolver = context.contentResolver
         val isRaw = withContext(Dispatchers.IO) { RawLoader.isRaw(resolver, sourceUri) }
-        val decoded = withContext(Dispatchers.IO) {
-            // RAW 导出同样解码内嵌预览，但目标尺寸放宽到与普通图片相同的上限
-            if (isRaw) {
-                RawLoader.load(resolver, sourceUri, EXPORT_MAX_SIZE, mutable = true)?.bitmap
-            } else {
-                BitmapLoader.decode(
-                    resolver = resolver,
-                    uri = sourceUri,
-                    maxSize = EXPORT_MAX_SIZE,
-                    mutable = true
-                )
+
+        // 完全没有任何编辑：同格式导出直接复制原始文件字节（零重新压缩、原始 EXIF/ICC 全保留）
+        if (!isRaw && params.isIdentity && keepExif) {
+            val sourceFormat = withContext(Dispatchers.IO) {
+                ImageExporter.detectSourceFormat(resolver, sourceUri)
             }
-        } ?: throw IOException(if (isRaw) "无法解码 RAW 预览" else "无法解码原图")
+            if (sourceFormat == format) {
+                return withContext(Dispatchers.IO) {
+                    ImageExporter.copyOriginal(context, sourceUri, format)
+                }
+            }
+        }
+
+        // 按原分辨率解码（不采样）；只有极端大图内存不足时才降级兜底
+        var downscaled = false
+        val decoded = withContext(Dispatchers.IO) {
+            suspend fun load(maxSize: Int?): Bitmap? =
+                if (isRaw) {
+                    RawLoader.load(resolver, sourceUri, maxSize, mutable = true)?.bitmap
+                } else {
+                    BitmapLoader.decode(resolver, sourceUri, maxSize, mutable = true)
+                }
+            try {
+                load(null)
+            } catch (oom: OutOfMemoryError) {
+                System.gc()
+                downscaled = true
+                load(MEMORY_FALLBACK_MAX_SIZE)
+            }
+        } ?: throw IOException(if (isRaw) "无法解码 RAW 数据" else "无法解码原图")
 
         val source = withContext(Dispatchers.Default) {
             // 修复笔基于「几何变换之前」的源图坐标，所以先在解码结果上做局部修复
@@ -290,7 +317,7 @@ class ImageProcessManager(private val context: Context) {
                     keepExif = keepExif,
                     // RAW 容器读不到 EXIF，用加载时解析好的拍摄参数补齐
                     exifInfo = exif
-                )
+                ).copy(downscaled = downscaled)
             }
         } finally {
             if (finalBitmap != null && finalBitmap !== source) finalBitmap.recycle()
@@ -319,9 +346,9 @@ class ImageProcessManager(private val context: Context) {
         if (width <= 0 || height <= 0) return bitmap
 
         val lut = params.lutPath?.let { lutOf(it) }
-        val useLut = lut != null && params.lutStrength > 0f
-        val prepared = ColorGrader.prepare(params)
-        val masks = LocalMaskApplier.prepare(params.localMasks)
+        // 高精度浮点管线：LUT → 色调 → 混色/分级 → 漏光 → 颗粒 → 暗角 → 蒙版，
+        // 全程 0..1 浮点，只在最后做一次带抖动的 8bit 量化（无调整时 prepared 为 null，像素原样保留）
+        val prepared = FloatColorPipeline.prepare(params, lut)
 
         val bandHeight = (BAND_PIXELS / width).coerceAtLeast(1).coerceAtMost(height)
         val pixels = IntArray(width * bandHeight)
@@ -331,32 +358,14 @@ class ImageProcessManager(private val context: Context) {
             val rows = minOf(bandHeight, height - y)
             val count = width * rows
             bitmap.getPixels(pixels, 0, width, 0, y, width, rows)
-
-            // 1) 3D LUT（含强度混合）
-            if (useLut) {
-                LutProcessor.mapPixels(pixels, lut!!, params.lutStrength, count)
-            }
-            // 2) 调色管线（颗粒 / 暗角 / 漏光按全局坐标计算）
             if (prepared != null) {
-                ColorGrader.apply(
+                FloatColorPipeline.applyBand(
                     pixels = pixels,
                     width = width,
                     rows = rows,
+                    yOffset = y,
+                    fullHeight = height,
                     prepared = prepared,
-                    yOffset = y,
-                    fullHeight = height,
-                    count = count
-                )
-            }
-            // 3) 局部蒙版（线性渐变 / 径向 / 画笔）
-            if (masks != null) {
-                LocalMaskApplier.apply(
-                    pixels = pixels,
-                    width = width,
-                    rows = rows,
-                    yOffset = y,
-                    fullHeight = height,
-                    prepared = masks,
                     count = count
                 )
             }

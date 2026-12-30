@@ -1022,7 +1022,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             _state.update { it.copy(isExporting = true) }
             runCatching { manager.export(uri, params, exifInfo, format, quality, keepExif) }
                 .onSuccess { result ->
-                    postMessage("已保存：Pictures/LUTDemo/${result.displayName}")
+                    val note = when {
+                        result.losslessCopy -> "（未做编辑，原图无损复制，未重新压缩）"
+                        result.downscaled -> "（内存不足，已降采样保存）"
+                        else -> ""
+                    }
+                    postMessage("已保存：Pictures/LUTDemo/${result.displayName}$note")
                 }
                 .onFailure { error ->
                     postMessage("导出失败：${error.message}")

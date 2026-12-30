@@ -17,6 +17,7 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.channels.FileChannel
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Android 层的 RAW 加载器：把 SAF 的 Uri 落到临时文件 → 内存映射 →
@@ -26,7 +27,10 @@ import java.util.Locale
  * 而 RAW 解析需要在文件里来回定位 IFD 与 JPEG 段。临时文件放在应用私有缓存目录，
  * 解析完成即删除，不占长期空间，也不需要任何存储权限。
  *
- * 预览与导出都走这里：预览解码到 1440px，导出允许到全尺寸（上限与普通图片一致）。
+ * DNG 会优先走 [DngDecoder] 原生解码（全画幅拜耳数据 → 去马赛克 → 色彩矩阵），
+ * 不支持的 DNG 与其它厂商 RAW 则回退到内嵌最高分辨率 JPEG 预览。
+ *
+ * 预览解码到 1440px，导出按原分辨率（长边上限与普通图片一致）。
  */
 object RawLoader {
 
@@ -109,6 +113,52 @@ object RawLoader {
 
                 val metadata = runCatching { RawContainer.readMetadata(mapped, kind) }
                     .getOrElse { RawContainer.Metadata() }
+
+                // DNG：直接解拜耳原始数据，保留传感器全分辨率与线性精度
+                if (kind == RawContainer.Kind.DNG) {
+                    val decoded = runCatching { DngDecoder.decode(mapped, maxSize) }.getOrNull()
+                    if (decoded != null) {
+                        var bitmap = Bitmap.createBitmap(
+                            decoded.width, decoded.height, Bitmap.Config.ARGB_8888
+                        )
+                        bitmap.setPixels(
+                            decoded.argb, 0, decoded.width, 0, 0, decoded.width, decoded.height
+                        )
+                        // 预览降采样因子是 2 的幂，可能仍大于 maxSize，再按比例缩一次
+                        if (maxSize != null && maxSize > 0 &&
+                            maxOf(bitmap.width, bitmap.height) > maxSize
+                        ) {
+                            val scale = maxSize.toFloat() / maxOf(bitmap.width, bitmap.height)
+                            val tw = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
+                            val th = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
+                            val scaled = Bitmap.createScaledBitmap(bitmap, tw, th, true)
+                            if (scaled !== bitmap) bitmap.recycle()
+                            bitmap = scaled
+                        }
+                        if (mutable && !bitmap.isMutable) {
+                            val copy = bitmap.copy(Bitmap.Config.ARGB_8888, true)
+                            if (copy != null) {
+                                bitmap.recycle()
+                                bitmap = copy
+                            }
+                        }
+                        bitmap = BitmapLoader.applyOrientation(bitmap, decoded.orientation, mutable)
+                        val info = RawInfo(
+                            kind = kind.label,
+                            rawWidth = decoded.rawWidth,
+                            rawHeight = decoded.rawHeight,
+                            previewWidth = bitmap.width,
+                            previewHeight = bitmap.height,
+                            nativeDecode = true
+                        )
+                        return@withContext RawLoaded(
+                            bitmap = bitmap,
+                            exif = mergeExif(metadata, ExifInfo(orientation = ExifInterface.ORIENTATION_NORMAL)),
+                            info = info
+                        )
+                    }
+                }
+
                 val spans = runCatching { RawContainer.findJpegCandidates(mapped) }
                     .getOrElse { emptyList() }
 

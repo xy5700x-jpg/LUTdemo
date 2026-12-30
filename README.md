@@ -4,7 +4,7 @@
 
 同时提供一整套移动端修图工作流：**风格配方**（一键完整风格）、**参考图追色**、**局部蒙版**（线性渐变 / 径向 / 画笔）、**细节**（锐化 / 清晰度 / 去雾 / 降噪）、**胶片氛围**（辉光 / 漏光 / 柔焦 / 色差）、**裁剪 / 拉直 / 透视矫正**、**修复笔**、**留白画框 + EXIF 文字**、**命名快照**、**草稿自动保存**、**预设 / 分享包 zip 导入导出**、**白平衡吸管**、**RGB 直方图**、**撤销 / 重做**、**长按看原图**、**批量套用 / 导出**、**Gemini AI 自动修图**、**RAW 导入**（DNG / ARW / CR2 / CR3 / NEF / RAF / ORF / RW2 等）、**崩溃日志**。
 
-当前版本**不包含**相机通信、联机拍摄、RAW 解拜耳（Bayer demosaic）、视频 LUT、云端同步、Ultra HDR（后续可接索尼 A7C 无线传输的 JPG）。
+当前版本**不包含**相机通信、联机拍摄、非 DNG RAW 的原生解拜耳（DNG 已原生解拜耳）、视频 LUT、云端同步、Ultra HDR（后续可接索尼 A7C 无线传输的 JPG）。
 
 ---
 
@@ -27,7 +27,7 @@
 | 修复 | 本地克隆修复笔：点按污点自动从 2.6 倍半径外取样并羽化覆盖，可撤销 / 清空 | Snapseed 修复、Lightroom 移除（本地版） |
 | LUT | **29 个内置风格**（胶片 / 电影 / 日系 / 氛围 / 黑白 五类，分类筛选 + 当前照片缩略图）、LUT 强度、导入 .cube | 3D LUT 工具、VSCO 滤镜 |
 | 水印 | 自定义文字 / EXIF 模板，颜色、透明度、字号、边距、位置（左上 / 右上 / 左下 / 右下 / 居中） | Snapseed 文字、Dazz 日期水印 |
-| 导入 RAW | 支持 **DNG / ARW / CR2 / CR3 / NEF(NRW) / RAF / ORF / RW2 / PEF / SRW** 等常见 RAW；解析容器元数据（机型 / 镜头 / 光圈 / 快门 / ISO / 焦距 / 时间），提取内嵌最高分辨率 JPEG 预览用于编辑与导出 | Lightroom 移动版 RAW 导入 |
+| 导入 RAW | 支持 **DNG / ARW / CR2 / CR3 / NEF(NRW) / RAF / ORF / RW2 / PEF / SRW** 等常见 RAW；**DNG 原生解码**（CFA 拜耳去马赛克 / 3 通道 LinearRaw、无损 JPEG、线性化表、色彩矩阵），其它 RAW 解析容器元数据（机型 / 镜头 / 光圈 / 快门 / ISO / 焦距 / 时间）并提取内嵌最高分辨率 JPEG 预览 | Lightroom 移动版 RAW 导入 |
 
 预览与导出：
 
@@ -35,9 +35,9 @@
 - **长按预览看原图**，松手恢复（Lightroom / Snapseed 手势）
 - **RGB 直方图** 叠加在预览右上角（可开关），曲线编辑器背景也显示亮度直方图
 - **撤销 / 重做**（最多 60 步，滑块连续拖动 / 拖曲线按 450ms 合并成一步）
-- **导出**：JPG（质量 0–100，默认 100）/ PNG，可选保留原始 EXIF，写入相册 `Pictures/LUTDemo`
+- **导出**：JPG（质量 0–100，默认 100）/ PNG，可选保留原始 EXIF，写入相册 `Pictures/LUTDemo`；**未做任何编辑且导出格式与原图一致时直接无损复制原文件字节**（不重新压缩）；有编辑时按原图分辨率渲染，仅内存不足时兜底降采样并提示
 - **批量导出**：相册多选 → 每张套用当前参数导出，页面顶部显示进度，可取消；快照列表里「批量」可直接把某个快照套到多张图
-- **RAW 导入**：顶部「导入 RAW」通过系统文件选择器选 RAW 文件；预览下方显示 `RAW · 类型 · 画幅 · 内嵌预览` 与拍摄参数摘要；导出 JPEG 时用解析到的拍摄参数补齐 EXIF
+- **RAW 导入**：顶部「导入 RAW」通过系统文件选择器选 RAW 文件；预览下方显示 `RAW · 类型 · 画幅 · 原生解码 / 内嵌预览` 与拍摄参数摘要；导出 JPEG 时用解析到的拍摄参数补齐 EXIF
 - **草稿自动保存**：参数 / 图片变化 800ms 后自动写入 `files/draft.json`，下次启动询问是否恢复
 - **AI 修图**：填入 Gemini 免费 Key，模型看图只回 JSON 参数（含曝光 / 高光 / 阴影 / 白色 / 黑色 / 自然饱和度 / 颗粒等），本机套用出图
 
@@ -53,7 +53,7 @@
 | JDK | 17 |
 
 依赖只有 Compose（BOM 2024.09.03）、`androidx.exifinterface`、`kotlinx-serialization-json`，
-**没有任何第三方图像处理 SDK**：3D LUT、曲线、混色、分级、颗粒、RAW 容器解析与内嵌预览提取全部是自研实现。
+**没有任何第三方图像处理 SDK**：3D LUT、曲线、混色、分级、颗粒、DNG 无损 JPEG 解码 / 去马赛克 / 色彩矩阵、RAW 容器解析全部是自研实现。
 
 ## 3. 构建与运行
 
@@ -71,32 +71,38 @@
 处理顺序（与 Lightroom 的调整顺序基本一致）：
 
 ```
-解码 + EXIF 旋正（RAW：解析容器元数据 + 提取内嵌最高清 JPEG 预览）
+解码 + EXIF 旋正（DNG：原生解拜耳 / LinearRaw + 色彩矩阵；其它 RAW：提取内嵌最高清 JPEG 预览）
   → 修复笔（源图坐标，局部克隆）
   → 几何变换：裁剪 → 拉直（cover 放大）→ 透视矫正 → 90° 旋转 / 翻转
-  → 3D LUT（三线性插值 + 强度混合）
-  → 逐通道色调 LUT：白平衡 → 曝光 → 高光 / 阴影 / 白色 / 黑色 → 对比度 → 亮度 → 总曲线 → 单通道曲线
-  → 跨通道颜色：自然饱和度 → 饱和度 → 8 色系 HSL → 色彩分级（阴影 / 中间调 / 高光着色）
+  → 3D LUT（浮点三线性插值 + 强度混合）
+  → 逐通道浮点色调表：白平衡 → 曝光 → 高光 / 阴影 / 白色 / 黑色 → 对比度 → 亮度 → 总曲线 → 单通道曲线
+  → 跨通道颜色（浮点）：自然饱和度 → 饱和度 → 8 色系 HSL → 色彩分级（阴影 / 中间调 / 高光着色）
   → 局部蒙版：线性渐变 / 径向 / 画笔（按全局坐标逐像素加权）
   → 漏光 → 胶片颗粒 → 暗角
+  → 单次 8bit 量化 + 8×8 Bayer 有序抖动（整个调色阶段只量化这一次）
   → 空间滤波：降噪 → 清晰度 → 去雾 → 辉光 → 柔焦 → 锐化 → 色差（条带 + halo 行）
   → 文字水印 → 留白画框 + EXIF 文字
-  → 编码 → 写 EXIF → 插入相册
+  → 编码 → 写 EXIF → 插入相册（无编辑同格式时直接复制原文件字节）
 ```
 
 实现要点：
 
-- **逐通道色调阶段烘焙成 3 张 256 级 LUT**（`ToneLutBuilder`）：所有只与单通道取值有关的处理（含色调曲线）在渲染前只算一次，逐像素只需三次数组查表，滑块实时预览几乎无额外开销。
+- **尽量无损的全链路**：
+  - **导入**：DNG 直接解原始数据（CFA 拜耳去马赛克 / LinearRaw 三通道），JPG / PNG 等按原图分辨率解码，不做 `inSampleSize` 采样；预览才限 1440px。
+  - **调色**：色调表（`ToneLutBuilder.buildFloat`，4097 级浮点表）、LUT 三线性插值、ColorOps（饱和度 / HSL / 分级）、漏光 / 颗粒 / 暗角 / 局部蒙版全部在 `FloatArray`（0..1）上计算（`FloatColorPipeline`），中间不落 8bit；整段流程只在最后量化一次，并叠加 8×8 Bayer 有序抖动避免渐变断层。
+  - **导出**：未做任何编辑（`EditParams.isIdentity`）且原图是 JPG / PNG、导出格式一致、勾选保留 EXIF 时，直接把原文件字节复制到相册（保留原文件名以外的全部字节，含 EXIF / ICC），结果标记 `losslessCopy`；有编辑时按原分辨率加载并渲染，只有全尺寸解码真的抛出 `OutOfMemoryError` 才退到长边 2048 重新解码，并在界面明确提示「已降采样保存」。
+  - **格式提示**：JPEG 本身有损（即使质量 100）；需要数学上无损请导出 PNG（无编辑同格式时 PNG 同样走原文件字节复制）。
+- **逐通道色调阶段烘焙成 3 张 4097 级浮点表**（`ToneLutBuilder`）：所有只与单通道取值有关的处理（含色调曲线）在渲染前只算一次，逐像素只需三次浮点查表 + 线性插值，滑块实时预览几乎无额外开销。
 - **曲线求值**采用单调三次 Hermite 插值（Fritsch–Carlson，`CurveMath`），控制点之间不会过冲，拖动平滑。
 - **8 色系混色**预计算 360×8 的色相权重表（中心 45° 线性衰减、相邻色系平滑重叠），逐像素只做查表 + HSL 换算。
 - **颗粒**由整数哈希生成确定性噪声（`GrainEffect`）：同一张图重复导出结果一致；颗粒单元大小按画面短边比例换算，预览与导出原图粗细一致。
 - **大图分条处理**：每次只取约 200 万像素到缓冲区，调色查表在循环外只构建一次；颗粒、暗角、漏光、局部蒙版都按全局坐标计算，因此分条处理与整图处理逐像素一致（有单元测试保证）。
 - **空间滤波**（`SpatialEffects`）：清晰度 / 去雾 / 辉光 / 柔焦共用一次大半径盒式模糊，锐化 / 降噪共用一次 3×3 盒式模糊，水平用前缀和、垂直用滑动窗口，复杂度与半径无关；大图按条带 + halo 行处理，内存只多一条带缓冲。
-- **局部蒙版**（`MaskMath` + `LocalMaskApplier`）：权重是归一化坐标的解析函数（渐变投影 / 椭圆距离 / 笔触距离场），完全可序列化、无需位图 mask；每个蒙版把曝光 / 对比度 / 色温 / 色调烘焙成 256 级 LUT 按权重插值。
+- **局部蒙版**（`MaskMath` + `LocalMaskApplier`）：权重是归一化坐标的解析函数（渐变投影 / 椭圆距离 / 笔触距离场），完全可序列化、无需位图 mask；每个蒙版把曝光 / 对比度 / 色温 / 色调烘焙成 4097 级浮点表按权重插值（旧整数兼容路径仍为 256 级）。
 - **几何变换**（`GeometryTransformer`）：裁剪矩形归一化保存；拉直按旋转后覆盖画幅计算放大倍率；透视用 `Matrix.setPolyToPoly` 四点映射，越界区域自然裁掉不露黑边。
 - **修复笔**（`HealProcessor`）：每个修复点只读写局部小块，先快照源区域再羽化混合，目标与源重叠时不会「自己污染自己」。
 - **参考图追色**（`ColorMatcher`）：参考图解码到 96px 统计均值 / 亮度标准差 / 平均饱和度，按亮度比推曝光（EV）、按 R-B 差推色温、按 G 偏差推色调、按标准差比推对比度、按饱和度比推饱和度，结果全部夹到 ±100。
-- **RAW 解析**（`RawContainer`，纯 Kotlin）：TIFF 系容器（DNG / CR2 / NEF / ARW / ORF / RW2 / PEF / SRW）走 IFD 树读元数据；CR3 解 ISO BMFF 里的 `CMT1` / `CMT2` 内嵌 TIFF 块；RAF 的拍摄参数由内嵌预览 JPEG 的 EXIF 补齐；预览统一在整文件里按 JPEG 段结构（SOI → 段 → SOS 熵数据 → EOI）扫描，按 SOF 宽高挑最大的一张，25MB 的 ARW 在桌面 JVM 约 30ms。只接受 8bit 基线 / 扩展 / 渐进 JPEG，DNG 里 12bit 无损 JPEG 的拜耳数据（SOF3）会被跳过。
+- **RAW 解析**：DNG 由 `DngDecoder` 直接解原始数据——`LosslessJpegDecoder` 纯 Kotlin 解 SOF3 无损 JPEG（单分量 CFA 与 3 分量交织 LinearRaw，2..16bit），支持 Strip / Tile、未压缩 8/16bit、`LinearizationTable`、`DefaultCropSize`、`BlackLevel` / `WhiteLevel`、`AsShotNeutral` / `AsShotWhiteXY`、`ColorMatrix1/2` / `ForwardMatrix1/2` 双光源插值、`CameraCalibration`、`AnalogBalance`、`BaselineExposure`，按 DNG 规范做 Bradford 色适应到 D50，CFA 用 Malvar-He-Cutler 5×5 去马赛克。其它 RAW 由 `RawContainer` 解析容器元数据：TIFF 系（CR2 / NEF / ARW / ORF / RW2 / PEF / SRW）走 IFD 树；CR3 解 ISO BMFF 里的 `CMT1` / `CMT2`；RAF 的拍摄参数由内嵌预览 JPEG 的 EXIF 补齐；预览统一按 JPEG 段结构扫描，挑最大的一张 8bit 基线 / 扩展 / 渐进 JPEG（SOF3 无损数据段会被跳过），25MB 的 ARW 在桌面 JVM 约 30ms。
 
 ## 5. 内置风格配方
 
@@ -210,38 +216,50 @@ python3 tools/generate_luts.py --check
 
 ## 7. RAW 支持
 
-Android 系统没有开放 RAW 解拜耳 API，第三方解拜耳库又多是带 JNI 的大型原生库；本模块只依赖自研的纯 Kotlin 容器解析（`core/raw/RawContainer.kt`，约 680 行），**不引入任何新依赖**。
+Android 系统没有开放 RAW 解拜耳 API，第三方解拜耳库又多是带 JNI 的大型原生库；本模块的 DNG 解码器、无损 JPEG 解码器、RAW 容器解析全部是纯 Kotlin 自研实现（`core/raw/`，**不引入任何新依赖**）。
 
-**支持的容器**
+**DNG 原生解码**（`DngDecoder` + `LosslessJpegDecoder`）
+
+| 能力 | 说明 |
+| --- | --- |
+| 图像类型 | CFA 拜耳（Photometric=32803，2×2 常规 RGGB 类阵列）与 LinearRaw（Photometric=34892，3 通道线性 RGB）；主图在 IFD0 或 SubIFD 均可，SubIFD 自动继承 IFD0 上的 DNG 公共标签 |
+| 采样 | Strip / Tile；未压缩 8/16bit；无损 JPEG（SOF3，Compression=7）单分量与 3 分量交织，按 SOS 的 Td 高半字节选 DC Huffman 表，支持 2..16bit 精度、predictor 1..7、restart interval、FF00 去填充 |
+| 线性化 | `LinearizationTable`（把 8bit / 12bit 存储索引映射为线性值），之后按 `BlackLevel` / `WhiteLevel` 归一化 |
+| 裁剪 / 电平 | `BlackLevel`（单值 / 3 通道 / 2×2 repeat 按 CFA 位置平均）、`WhiteLevel`、`DefaultCropOrigin` / `DefaultCropSize` |
+| 色彩 | 按 DNG 规范第 6 章：`ColorMatrix1/2`、`CameraCalibration1/2`、`ForwardMatrix1/2` 按 CalibrationIlluminant 色温倒数插值；由 `AsShotNeutral` 迭代求白点或取 `AsShotWhiteXY`（缺省 D65）；`AnalogBalance`；Bradford 色适应到 D50；`BaselineExposure` 归一化进矩阵；最后转线性 sRGB → sRGB 编码（8×8 抖动） |
+| 去马赛克 | Malvar-He-Cutler 5×5；非 RGGB 排列自动求偏移平移 |
+| 方向 / 预览 | TIFF Orientation 1..8 由 `RawLoader` 旋正；预览按 2 的幂因子盒式降采样（CFA 块内按颜色分别平均，LinearRaw 块内逐通道平均），全尺寸导出不采样 |
+
+**其它 RAW 容器**
 
 | 系列 | 格式 | 元数据来源 | 预览来源 |
 | --- | --- | --- | --- |
-| 开放 / TIFF 系 | DNG、CR2、NEF / NRW、ARW、ORF、RW2、PEF、SRW 等 | TIFF IFD + Exif IFD（DNG 额外读 `DefaultCropSize`） | 整文件扫描最大内嵌 JPEG |
+| 开放 / TIFF 系 | DNG（回退路径）、CR2、NEF / NRW、ARW、ORF、RW2、PEF、SRW 等 | TIFF IFD + Exif IFD（DNG 额外读 `DefaultCropSize`） | 整文件扫描最大内嵌 JPEG |
 | 佳能 CR3 | CR3（ISO BMFF） | `moov` 内 `CMT1`（IFD0）与 `CMT2`（Exif IFD） | 整文件扫描最大内嵌 JPEG |
 | 富士 RAF | RAF | 内嵌预览 JPEG 的 EXIF（没有时留空） | 整文件扫描最大内嵌 JPEG |
 
 **工作方式**
 
 1. 「导入 RAW」走 SAF 文件选择器（`*/*`，兼容各家文件管理器对 RAW MIME 的差异），文件先复制到应用缓存临时目录再 mmap，解析完立即删除，不需要存储权限。
-2. 元数据：机型、镜头、光圈、快门、ISO、焦距、拍摄时间、方向；预览区下方显示 `RAW · 类型 · 画幅 W×H · 内嵌预览 W×H`（画幅与预览尺寸相同时不重复显示）。
-3. 预览：扫描文件里所有结构完整的 8bit JPEG（基线 / 扩展 / 渐进），按 SOF 像素数从大到小依次尝试解码，第一张能解码的作为编辑底图；像素方向优先取预览 JPEG 自带的 EXIF Orientation，没有 EXIF 时取 RAW 容器的方向。
-4. 导出：重新从 RAW 提取同尺寸预览走完整调色管线；导出 JPEG 时，如果源图 EXIF 读不到（RAW 容器），就用解析出的拍摄参数补齐 `Make / Model / LensModel / FNumber / ExposureTime / ISO / FocalLength / DateTimeOriginal`（`ExifInterface` 对 `FNumber` / `ExposureTime` 要求十进制字符串，代码里专门做了小数格式化）。
-5. 导出/预览共用 `RawLoader.load(maxSize)`，预览 1440px、导出上限 8000px，与普通图片一致。
+2. 元数据：机型、镜头、光圈、快门、ISO、焦距、拍摄时间、方向。DNG 原生解码成功时预览区下方显示 `RAW · DNG · 原生解码 W×H`；走内嵌预览时显示 `RAW · 类型 · 画幅 W×H · 内嵌预览 W×H`。
+3. 预览：DNG 先尝试原生解码（预览长边 1440px 级别，按 2 的幂因子降采样）；失败或其它 RAW 则扫描文件里所有结构完整的 8bit JPEG（基线 / 扩展 / 渐进），按 SOF 像素数从大到小依次尝试解码，第一张能解码的作为编辑底图；像素方向优先取预览 JPEG 自带的 EXIF Orientation，没有 EXIF 时取 RAW 容器的方向。
+4. 导出：DNG 重新按原分辨率原生解码走完整调色管线；其它 RAW 重新提取同尺寸预览走完整管线。导出 JPEG 时，如果源图 EXIF 读不到（RAW 容器），就用解析出的拍摄参数补齐 `Make / Model / LensModel / FNumber / ExposureTime / ISO / FocalLength / DateTimeOriginal`（`ExifInterface` 对 `FNumber` / `ExposureTime` 要求十进制字符串，代码里专门做了小数格式化）。
+5. 导出/预览共用 `RawLoader.load(maxSize)`：预览 1440px；导出传 `null` 表示不采样，只有全尺寸解码 OOM 才退到长边 2048 并提示降采样。
 
-**实测样本**（真实相机 RAW，仅本地验证、不提交到仓库）
+**实测样本**（真实文件仅本地验证、不提交到仓库）
 
-| 样本 | 解析结果 |
+| 样本 | 结果 |
 | --- | --- |
-| Sony ARW（25MB） | 扫描 32ms；`SONY / NEX-VG900E / 100mm F2.8 Macro / f/5.6 1/100s ISO100`；内嵌预览 1616×1080 |
-| Canon CR2（9MB） | `Canon EOS DIGITAL REBEL XTi / f/10 ISO100`；内嵌预览 1936×1288 |
-| Nikon NEF（11MB） | `NIKON D3S / f/1.4 ISO3200`；内嵌预览 4256×2832（全尺寸） |
-| Canon CR3（R6） | `Canon EOS R6 / RF70-200mm F2.8 L IS USM / f/25 0.25s ISO100`；内嵌预览 1620×1080 |
-| iPhone DNG（裁掉预览的样本） | 元数据完整：`Apple iPhone 12 Pro / 4.2mm f/1.6`、4032×3024；无预览时按预期报错 |
+| iPhone 11 DNG（Lightroom 6.3.1 由 HEIC 转换，19MB） | SubIFD 为主图：LinearRaw 3 通道 8bit、208×208 Tile 无损 JPEG ×300、LinearizationTable 256 级、ColorMatrix1 + AsShotWhiteXY；原生解码 4032×3024（桌面 JVM 约 0.9s）、预览 2016×1512（约 0.75s），色彩与 dcraw 参考一致 |
+| Leica M8 DNG（10MB） | 165 条 Strip 8bit 未压缩 CFA + LinearizationTable + AsShotNeutral + Standard Light A 标定；按规范做光源色适应后输出 3916×2634（裁剪自 3920×2638），色彩与 dcraw 参考一致 |
+| 合成夹具（`tools/make_test_dng.py`） | CFA 未压缩 / 无损 JPEG predictor 1/4；LinearRaw 3 通道 8bit + 线性化表 + Tile 3 分量无损 JPEG（三个分量各用不同的 Huffman 表）；均与 dcraw 交叉验证一致 |
+| 其它 RAW（ARW / CR2 / CR3 / NEF / RAF 等） | 元数据与内嵌预览提取沿用 v2.2 逻辑（Sony ARW 扫描 32ms，Canon CR2 / Nikon NEF / Canon CR3 元数据与预览尺寸见 v2.2 记录） |
 
 **边界**
 
-- 这是「RAW 容器解析 + 内嵌预览」方案，**不是解拜耳**：色彩观感来自相机 / 手机写入的机内渲染，优点是与机内直出接近、速度快；代价是达不到预览分辨率以外的细节（例如部分索尼 ARW 只内嵌 1616×1080，导出也只有这个尺寸）。
-- 少量 RAW 转换工具导出的线性 DNG 如果没有内嵌 JPEG 预览，会提示「未找到可用的内嵌 JPEG 预览」，暂不支持显示。
+- DNG 原生解码覆盖常见的 2×2 CFA 与 3 通道 LinearRaw、Compression 1/7、8–16bit 无损 JPEG；遇到其它 Photometric（如 4 通道、浮点）、其它压缩、非 2×2 CFA 等情况会返回失败并**回退到内嵌 JPEG 预览**（不会白屏）。
+- 非 DNG 的 RAW（ARW / CR2 / CR3 / NEF / RAF / ORF / RW2 等）仍是「容器解析 + 内嵌预览」，不做原生解拜耳：色彩观感来自机内渲染，分辨率受预览限制（例如部分 ARW 只内嵌 1616×1080）。
+- 少量 RAW 转换工具导出的 DNG 如果既无法原生解码又没有内嵌 JPEG 预览，会提示「无法解析该 RAW 文件」。
 - Sigma X3F 未找到标准 JPEG 预览时同样会提示无法解析。
 - RAW 不支持批量导出（系统 Photo Picker 不会列出 RAW），也不支持参考图追色直接选 RAW。
 
@@ -270,38 +288,42 @@ Android 系统没有开放 RAW 解拜耳 API，第三方解拜耳库又多是带
 21. 「预设」→「选择参考图，自动追色」挑一张暖调照片，看曝光 / 色温 / 色调 / 对比 / 饱和度被自动改写；「保存当前为快照」→ 改一堆参数 → 点快照「套用」应完整回到快照状态；对快照点「批量」可直接多选导出。
 22. 「预设」→「导出分享包 zip」/「导入分享包 zip」：换一台设备（或清数据后）导入应自动带上 LUT；未打包 LUT 时只恢复参数。
 23. 调色后直接杀掉 App 再启动 → 弹出「恢复上次的编辑？」，点「恢复」应回到上次的参数与图片；点「放弃」不再提示。
-24. 全部新参数组合后导出 24MP 大图，确认无 OOM、耗时在数秒级、预览与导出观感一致。
-25. 「导入 RAW」→ 在系统文件选择器选一个 `.dng` / `.arw` / `.cr2` / `.cr3` / `.nef` / `.raf` 文件 → 预览区下方出现 `RAW · 类型 · 画幅 · 内嵌预览` 与机型 / 镜头 / 光圈 / 快门 / ISO 摘要；套用一个 LUT 并导出 JPG，在相册查看导出图的 EXIF 是否带拍摄参数；通过「导入 RAW」选一个 JPG 或 `.cube` 应提示「请选择 RAW 文件」。
+24. 全部新参数组合后导出 24MP 大图，确认无 OOM、耗时在数秒级、预览与导出观感一致；导出成功后相册里的图片尺寸应等于原图分辨率（而不是 1440px）。
+25. 「导入 RAW」→ 在系统文件选择器选一个 `.dng` / `.arw` / `.cr2` / `.cr3` / `.nef` / `.raf` 文件 → 预览区下方出现 `RAW · 类型 · 原生解码 / 内嵌预览` 与机型 / 镜头 / 光圈 / 快门 / ISO 摘要；DNG 应显示 `原生解码 4032×3024` 之类真实画幅；套用一个 LUT 并导出 JPG，在相册查看导出图的 EXIF 是否带拍摄参数且分辨率等于原图；通过「导入 RAW」选一个 JPG 或 `.cube` 应提示「请选择 RAW 文件」。
+26. 无损链路：选一张 JPG，**不做任何调整**直接导出 JPG / 选「保留 EXIF」→ 提示「未做编辑，原图无损复制，未重新压缩」，导出文件字节数应与原图一致（或极接近，视 MediaStore 命名）；同一张图切到 PNG 导出则是重新编码的 PNG；随便拉一下曝光再导出 JPG → 按原图分辨率重新渲染。对一张 12MP DNG 不做调整导出 JPG → 提示无损复制不适用于 RAW，会原生解码按原分辨率导出；若设备内存不足会提示「内存不足，已降采样保存」。
 
 ## 9. 代码结构
 
 ```
 core/
-├── ImageProcessManager.kt       // 门面：加载 / 导入 LUT / 渲染 / 导出（含线程切换、分条处理）
+├── ImageProcessManager.kt       // 门面：加载 / 导入 LUT / 渲染 / 导出（含线程切换、分条处理、无损复制、OOM 兜底）
 ├── GeometryTransformer.kt       // 裁剪 / 拉直 / 透视 / 旋转 / 翻转位图（预览与导出共用）
 ├── ExifInfo.kt / ExifReader.kt  // EXIF 数据类与读取（含从内存字节读取内嵌预览 EXIF）
 ├── BitmapLoader.kt              // 采样解码（防 OOM）+ 按 EXIF 方向旋正
 ├── raw/
 │   ├── RawContainer.kt          // 纯 Kotlin：RAW 类型识别 / TIFF IFD / CR3 CMT / JPEG 预览扫描与提取
-│   ├── RawLoader.kt             // Android 层：缓存临时文件 mmap → 解码预览 → 合并 EXIF → 旋正
-│   └── RawInfo.kt               // 界面展示用 RAW 摘要
+│   ├── DngDecoder.kt            // 纯 Kotlin：DNG 原生解码（IFD/SubIFD、CFA/LinearRaw、去马赛克、色彩矩阵、降采样预览）
+│   ├── LosslessJpegDecoder.kt   // 纯 Kotlin：SOF3 无损 JPEG 解码（单分量 CFA / 3 分量 LinearRaw，2..16bit）
+│   ├── RawLoader.kt             // Android 层：缓存临时文件 mmap → DNG 原生解码 / 预览 → 合并 EXIF → 旋正
+│   └── RawInfo.kt               // 界面展示用 RAW 摘要（含原生解码标记）
 ├── lut/                         // CubeLut / CubeLutParser / LutProcessor / BuiltInLuts（清单由脚本生成）
 ├── adjust/
-│   ├── ToneLutBuilder.kt        // 白平衡/曝光/影调/对比度/亮度/曲线 → 三通道 256 级 LUT
+│   ├── ToneLutBuilder.kt        // 白平衡/曝光/影调/对比度/亮度/曲线 → 三通道 4097 级浮点表（附整数版兼容）
+│   ├── FloatColorPipeline.kt    // 浮点调色主管线：LUT → 色调表 → 颜色 → 漏光 → 颗粒 → 暗角 → 蒙版 → 单次量化 + 抖动
 │   ├── CurveMath.kt             // 单调三次 Hermite 插值 + 查表采样
-│   ├── ColorOps.kt              // 自然饱和度/饱和度/8 色系 HSL/色彩分级
+│   ├── ColorOps.kt              // 自然饱和度/饱和度/8 色系 HSL/色彩分级（整数版 + applyFloat 浮点版）
 │   ├── GrainEffect.kt           // 确定性胶片颗粒
 │   ├── WhiteBalancePicker.kt    // 白平衡吸管 → 色温/色调参数反推
 │   ├── MaskMath.kt              // 局部蒙版权重（渐变 / 椭圆 / 笔触，纯函数）
-│   ├── LocalMaskApplier.kt      // 局部蒙版按权重应用（复用 ToneLutBuilder）
+│   ├── LocalMaskApplier.kt      // 局部蒙版按权重应用（整数版 + prepareFloat/applyFloat 浮点版）
 │   ├── SpatialEffects.kt        // 锐化 / 清晰度 / 去雾 / 降噪 / 辉光 / 柔焦 / 色差
 │   ├── HealProcessor.kt         // 修复笔：局部克隆 + 羽化
 │   ├── ColorMatcher.kt          // 参考图追色：统计 → 参数
-│   └── ColorGrader.kt           // 调色总管：编排以上阶段 + 漏光，支持分条带处理
+│   └── ColorGrader.kt           // 旧版整数调色总管（保留兼容与单测对照）
 ├── image/
 │   └── Histogram.kt             // RGB + 亮度 256 级直方图
 ├── watermark/                   // WatermarkConfig / ExifWatermarkFormatter / WatermarkRenderer / FrameRenderer（留白画框）
-├── export/ImageExporter.kt      // 编码 → 可选写 EXIF → 插入 MediaStore
+├── export/ImageExporter.kt      // 编码 → 可选写 EXIF → 插入 MediaStore；原图字节级无损复制
 ├── ai/GeminiRetoucher.kt        // Gemini 看画面 → 只回 JSON 参数 → 本机套用
 └── params/
     ├── EditParams.kt            // Adjustments + EditParams（全部可序列化）
@@ -328,18 +350,20 @@ ui/
 ```
 
 tools/
-└── generate_luts.py             // 生成内置 LUT (.cube) 与 BuiltInLuts.kt，--check 可校验是否最新
+├── generate_luts.py             // 生成内置 LUT (.cube) 与 BuiltInLuts.kt，--check 可校验是否最新
+└── make_test_dng.py             // 生成 DNG 单测夹具（CFA 未压缩 / 无损 JPEG / LinearRaw 3 通道无损 JPEG），仅用标准库
 
 ## 10. 性能与内存约定
 
 - 预览图长边限制 **1440px**（`ImageProcessManager.PREVIEW_MAX_SIZE`），滑块实时可接受；参数变化经 100ms 防抖后只渲染最新一次。
-- 导出按**原图分辨率**处理，只在长边 > 8000px 时兜底降采样；按横条处理（约 200 万像素一条），峰值内存 ≈ 位图 + 一条缓冲（约 8MB）。
-- 调色查表（色调 LUT / 色相权重表）每次渲染只构建一次，逐条带复用。
+- 导出默认按**原图分辨率**处理（不再设 8000px 硬上限）；仅全尺寸解码抛出 `OutOfMemoryError` 时退到长边 2048 重新解码并提示用户。按横条处理（约 200 万像素一条），浮点调色阶段每条缓冲约 3×200 万×4B ≈ 24MB（R/G/B 三个 FloatArray）外加约 8MB 像素条，按条释放，不做逐阶段整图拷贝。
+- 浮点模式无调整时 `FloatColorPipeline.prepare` 返回 null，像素原样保留；空间滤波 / 水印 / 画框仍在 8bit 位图上进行。
+- 无编辑且原图与导出格式同为 JPG / PNG、勾选保留 EXIF 时，`ImageExporter.copyOriginal` 直接把源文件字节流复制进 MediaStore，不做解码与重编码。
 - 预览直方图按步长采样（最多统计约 16 万个像素）；几何变换后的底图在 ViewModel 缓存，滑动滑块时不会重复旋转 / 翻转。
 - LUT 解析结果按路径缓存（`ConcurrentHashMap`），不会每次渲染都重新读文件。
 - 所有耗时操作在 `Dispatchers.IO` / `Dispatchers.Default`。
 - 撤销栈最多 60 步参数快照；450ms 内的连续参数变化合并成一步，避免拖动滑块刷爆内存。
-- RAW 加载会把原文件复制到临时目录再 mmap，解析完成即删；扫描按 256KB 分块做字节匹配，25MB 文件在桌面 JVM 约 30ms，手机端为数百毫秒级。
+- RAW 加载会把原文件复制到临时目录再 mmap，解析完成即删；非 DNG 容器扫描按 256KB 分块做字节匹配，25MB 文件在桌面 JVM 约 30ms，手机端为数百毫秒级。DNG 原生解码在桌面 JVM 上 12MP 约 0.3–0.9s（CFA 未压缩最快，3 通道 LinearRaw 无损 JPEG 最慢），预览因降采样与全尺寸耗时接近（仍要解完母像素）。
 
 ## 11. 水印模板占位符
 
@@ -378,12 +402,20 @@ tools/
 | `FrameRendererTest` | 画框版面尺寸、底部留白、关闭与极端百分比夹取 |
 | `PresetPackageTest` | zip 打包 / 解包（含 LUT）、文件名清理、非法包报错、快照与草稿编解码 |
 | `BuiltInLutsTest` | 清单 id / 资源名唯一、分类合法、29 个 `.cube` 均可解析且输出落在 0..1、黑白模板近似灰阶、每个风格都确实改变了颜色 |
-| `RawContainerTest` | 后缀 / MIME / 魔数识别、小端与大端 TIFF 元数据、DNG DefaultCropSize / CFA 画幅回退、CR3 的 CMT1/CMT2 解析、内嵌 JPEG 最大候选挑选、EXIF 内嵌缩略图跳过、无损 / 截断 JPEG 拒绝、跨 256KB 分块扫描、越界保护 |
+| `RawContainerTest` | 后缀 / MIME / 魔数识别、小端与大端 TIFF 元数据、DNG DefaultCropSize / CFA 画幅回退、CR3 的 CMT1/CMT2 解析、内嵌 JPEG 最大候选挑选、EXIF 内嵌缩略图跳过、无损 / 截断 JPEG 拒绝、跨 256KB 分块扫描、越界保护、原生解码摘要文案 |
+| `DngDecoderTest` | CFA 未压缩全分辨率、无损 JPEG predictor 1/4 与未压缩逐像素一致、去马赛克后与解析式场景比对、CFA 预览降采样、LinearRaw 3 通道 + 线性化表 + SubIFD + Tile 多分量无损 JPEG（三张不同 Huffman 表）+ 预览降采样、非法 / 截断 / 空 IFD 返回 null |
+| `FloatColorPipelineTest` | 中性参数返回 null、与旧整数管线误差范围（最大 ≤10、平均 <1）、分条与整图逐像素一致、alpha 保留、平坦灰区抖动后量化级差 ≤2 |
+| `EditParamsIdentityTest` | 默认参数为 identity；调色 / 曲线 / HSL / 分级 / 细节 / 胶片 / 蒙版 / 几何 / 画框 / 水印 / 修复各类改动均判定为非 identity；边界（LUT 强度 0、空文字水印、无笔触画笔）仍为 identity |
+
+当前共 **177** 个 JVM 单元测试。DNG 夹具由 `python3 tools/make_test_dng.py app/src/test/resources/raw` 生成（仅标准库，已用 dcraw 交叉验证）。
 
 ## 13. 边界与已知限制
 
-- 普通图片支持 JPG / PNG（WebP / HEIF 等能被系统解码的格式顺带可用，但未逐一测试）；RAW 支持见第 7 节，走内嵌 JPEG 预览，不做解拜耳。
-- RAW 的导出分辨率受内嵌预览限制（如部分 ARW 只有 1616×1080）；没有内嵌预览的 DNG / X3F 文件无法显示。RAW 的镜头字段依赖容器 / 预览 EXIF，部分机型写在厂商 MakerNote 里读不到。
+- 普通图片支持 JPG / PNG（WebP / HEIF 等能被系统解码的格式顺带可用，但未逐一测试）；RAW 支持见第 7 节：**DNG 原生解码**（2×2 CFA / 3 通道 LinearRaw、未压缩 / 无损 JPEG、8–16bit、Strip / Tile、LinearizationTable、DNG 规范色彩解算），其余 RAW 走内嵌 JPEG 预览。
+- DNG 不支持的分支会回退内嵌预览：非 2×2 CFA（如 4 通道、X-Trans）、浮点 / 其它压缩（JPEG XL、有损）、LinearRaw 非 3 通道等；这类 DNG 若又没有内嵌预览则会报无法解析。
+- 其它 RAW（ARW / CR2 / CR3 / NEF / RAF / ORF / RW2 等）的导出分辨率仍受内嵌预览限制（如部分 ARW 只有 1616×1080）；RAW 的镜头字段依赖容器 / 预览 EXIF，部分机型写在厂商 MakerNote 里读不到。
+- 无损链路边界：浮点高精度只覆盖调色阶段（LUT / 色调 / 颜色 / 漏光 / 颗粒 / 暗角 / 局部蒙版 / 单次量化 + 抖动）；空间滤波（锐化 / 清晰度 / 去雾 / 降噪 / 辉光 / 柔焦 / 色差）、修复笔、水印、画框仍在 8bit 位图上处理。JPEG 导出本身是有损格式（质量 100 也经 DCT 量化），要完全无损请导出 PNG；无编辑同格式导出 JPG / PNG 时才走原文件字节复制（RAW 不适用，且未勾选保留 EXIF 时会重新编码以去掉 EXIF）。
+- 全尺寸导出若真的 OOM 会降级到长边 2048 并在提示里标明「已降采样保存」；若降级后仍失败会报错，不会静默输出低分辨率成片。
 - RAW 导入只能单张选择（系统 Photo Picker 不列出 RAW，所以不做多选批量）；草稿里的 RAW Uri 依赖系统授予的持久读权限，文件被移动 / 清理后草稿恢复会失败。
 - 不做相机 Wi-Fi、PTP、蓝牙、FTP、图库管理。
 - 导出 PNG 时不写 EXIF（Android 平台对 PNG EXIF 支持有限）。

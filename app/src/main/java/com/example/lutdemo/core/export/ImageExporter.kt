@@ -39,7 +39,11 @@ object ImageExporter {
         /** 相册中的 Uri */
         val uri: Uri,
         val displayName: String,
-        val relativePath: String
+        val relativePath: String,
+        /** 未做任何编辑时直接复制原文件字节（零重新压缩） */
+        val losslessCopy: Boolean = false,
+        /** 内存不足触发兜底降采样时为 true */
+        val downscaled: Boolean = false
     )
 
     /**
@@ -87,6 +91,62 @@ object ImageExporter {
             return insertIntoMediaStore(context, cacheFile, format)
         } finally {
             cacheFile.delete()
+        }
+    }
+
+    /**
+     * 判断原图的容器格式（只认 JPEG / PNG，看文件头魔数）。
+     * 用于「未编辑时原图无损直出」：只有导出格式与原图一致才允许直接复制字节。
+     */
+    fun detectSourceFormat(resolver: android.content.ContentResolver, uri: Uri): Format? {
+        val header = runCatching {
+            resolver.openInputStream(uri)?.use { input ->
+                val buf = ByteArray(8)
+                val n = input.read(buf)
+                if (n > 0) buf.copyOf(n) else null
+            }
+        }.getOrNull() ?: return null
+        return when {
+            header.size >= 3 && (header[0].toInt() and 0xFF) == 0xFF &&
+                (header[1].toInt() and 0xFF) == 0xD8 &&
+                (header[2].toInt() and 0xFF) == 0xFF -> Format.JPEG
+            header.size >= 8 && (header[0].toInt() and 0xFF) == 0x89 &&
+                header[1] == 'P'.code.toByte() && header[2] == 'N'.code.toByte() &&
+                header[3] == 'G'.code.toByte() -> Format.PNG
+            else -> null
+        }
+    }
+
+    /**
+     * 原图无损直出：把源文件字节原样写入相册（含原始 EXIF、ICC 与压缩数据），
+     * 不解码、不重新编码，因此没有任何代际损失。
+     */
+    fun copyOriginal(context: Context, source: Uri, format: Format): Result {
+        val resolver = context.contentResolver
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val relativePath = Environment.DIRECTORY_PICTURES + File.separator + ALBUM_NAME
+        val displayName = "LUT_原图_" +
+            SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) +
+            "." + format.extension
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Images.Media.MIME_TYPE, format.mimeType)
+            put(MediaStore.Images.Media.RELATIVE_PATH, relativePath)
+            put(MediaStore.Images.Media.DATE_TAKEN, System.currentTimeMillis())
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val target = resolver.insert(collection, values)
+            ?: throw IOException("无法在相册中创建文件")
+        try {
+            resolver.openInputStream(source)?.use { input ->
+                resolver.openOutputStream(target)?.use { output -> input.copyTo(output) }
+            } ?: throw IOException("无法读取原图")
+            val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+            resolver.update(target, done, null, null)
+            return Result(target, displayName, relativePath, losslessCopy = true)
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(target, null, null) }
+            throw t
         }
     }
 

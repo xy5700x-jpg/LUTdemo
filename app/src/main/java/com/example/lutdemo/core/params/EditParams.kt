@@ -1,6 +1,7 @@
 package com.example.lutdemo.core.params
 
 import com.example.lutdemo.core.watermark.WatermarkConfig
+import com.example.lutdemo.core.watermark.WatermarkMode
 import kotlinx.serialization.Serializable
 
 /**
@@ -93,4 +94,18 @@ data class EditParams(
             toneCurve.isIdentity && hsl.isNeutral && colorGrading.isNeutral &&
             detail.isNeutral && film.isNeutral &&
             localMasks.none { it.isEffective }
+
+    /**
+     * 完全没有任何视觉改动（不含水印 / 几何 / 修复也都没有）：
+     * 用于导出时的「原图无损直出」——直接复制原始文件字节，不重新编码。
+     */
+    val isIdentity: Boolean
+        get() = (lutPath == null || lutStrength <= 0f) &&
+            adjustments.isNeutral && toneCurve.isIdentity && hsl.isNeutral &&
+            colorGrading.isNeutral && detail.isNeutral && film.isNeutral &&
+            geometry.isIdentity && frame.enabled.not() &&
+            (watermark.mode == WatermarkMode.NONE ||
+                (watermark.mode == WatermarkMode.CUSTOM && watermark.text.isBlank())) &&
+            localMasks.none { it.isEffective } &&
+            healSpots.isEmpty()
 }

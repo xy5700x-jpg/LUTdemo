@@ -135,4 +135,119 @@ object LocalMaskApplier {
             }
         }
     }
+
+    // ---------------------------------------------------------------- 浮点高精度版本
+
+    /** 浮点版的单个蒙版（查表为 0..1 连续精度，避免逐级 8bit 舍入） */
+    class FloatPreparedMask internal constructor(
+        val mask: LocalMask,
+        internal val tone: ToneLutBuilder.FloatChannelLuts?,
+        internal val saturation: Float,
+        internal val vibrance: Float
+    )
+
+    class FloatPrepared internal constructor(val masks: List<FloatPreparedMask>)
+
+    /** 预处理浮点蒙版；没有生效蒙版时返回 null */
+    fun prepareFloat(masks: List<LocalMask>): FloatPrepared? {
+        val list = masks.filter { it.isEffective }.map { mask ->
+            val adj = mask.adjustments
+            val tone = if (adj.isToneNeutral) {
+                null
+            } else {
+                ToneLutBuilder.buildFloat(
+                    EditParams(
+                        adjustments = Adjustments(
+                            exposure = adj.exposure,
+                            contrast = adj.contrast,
+                            temperature = adj.temperature,
+                            tint = adj.tint
+                        )
+                    )
+                )
+            }
+            FloatPreparedMask(
+                mask = mask,
+                tone = tone,
+                saturation = adj.saturation.coerceIn(-100f, 100f),
+                vibrance = adj.vibrance.coerceIn(-100f, 100f)
+            )
+        }
+        return if (list.isEmpty()) null else FloatPrepared(list)
+    }
+
+    /**
+     * 对一段浮点 RGB（0..1）就地应用所有蒙版，运算顺序与 [apply] 一致。
+     */
+    fun applyFloat(
+        rs: FloatArray,
+        gs: FloatArray,
+        bs: FloatArray,
+        width: Int,
+        rows: Int,
+        yOffset: Int,
+        fullHeight: Int,
+        prepared: FloatPrepared,
+        count: Int = min(rs.size, width * rows)
+    ) {
+        if (width <= 0 || rows <= 0 || fullHeight <= 0) return
+        val total = count.coerceIn(0, min(width * rows, min(rs.size, min(gs.size, bs.size))))
+        if (total <= 0) return
+
+        for (pm in prepared.masks) {
+            val hasTone = pm.tone != null
+            val hasSat = pm.saturation != 0f || pm.vibrance != 0f
+            if (!hasTone && !hasSat) continue
+            val mask = pm.mask
+            for (row in 0 until rows) {
+                val rowStart = row * width
+                if (rowStart >= total) break
+                val y = yOffset + row
+                for (x in 0 until width) {
+                    val index = rowStart + x
+                    if (index >= total) break
+                    val w = MaskMath.weight(mask, x, y, width, fullHeight)
+                    if (w <= 0.001f) continue
+                    var r = rs[index]
+                    var g = gs[index]
+                    var b = bs[index]
+
+                    val tone = pm.tone
+                    if (tone != null) {
+                        val lr = ToneLutBuilder.sample(tone.r, r)
+                        val lg = ToneLutBuilder.sample(tone.g, g)
+                        val lb = ToneLutBuilder.sample(tone.b, b)
+                        r += (lr - r) * w
+                        g += (lg - g) * w
+                        b += (lb - b) * w
+                    }
+
+                    if (hasSat) {
+                        val lum = 0.2126f * r + 0.7152f * g + 0.0722f * b
+                        var factor = 1f
+                        if (pm.saturation != 0f) {
+                            factor += (pm.saturation / 100f) * w
+                        }
+                        if (pm.vibrance != 0f) {
+                            val maxC = max(r, max(g, b))
+                            val currentSat = if (lum <= 0.001f) 0f else {
+                                ((maxC - min(r, min(g, b))) / maxC).coerceIn(0f, 1f)
+                            }
+                            factor += (pm.vibrance / 100f) * w * (1f - currentSat) * 0.85f
+                        }
+                        if (factor != 1f) {
+                            val f = factor.coerceAtLeast(0f)
+                            r = lum + (r - lum) * f
+                            g = lum + (g - lum) * f
+                            b = lum + (b - lum) * f
+                        }
+                    }
+
+                    rs[index] = r.coerceIn(0f, 1f)
+                    gs[index] = g.coerceIn(0f, 1f)
+                    bs[index] = b.coerceIn(0f, 1f)
+                }
+            }
+        }
+    }
 }

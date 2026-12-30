@@ -133,6 +133,95 @@ class ColorOps private constructor(
         }
     }
 
+    /**
+     * 浮点版本：直接对三个 0..1 的通道数组就地运算，不做 8bit 量化。
+     * 运算步骤与 [apply] 完全一致，供高精度管线使用。
+     */
+    fun applyFloat(rs: FloatArray, gs: FloatArray, bs: FloatArray, count: Int) {
+        val end = count.coerceIn(0, min(rs.size, min(gs.size, bs.size)))
+        for (index in 0 until end) {
+            var r = rs[index]
+            var g = gs[index]
+            var b = bs[index]
+
+            if (hasSat) {
+                val gray = 0.2126f * r + 0.7152f * g + 0.0722f * b
+                var factor = 1f
+                if (vibrance != 0f) {
+                    val maxC = max(r, max(g, b))
+                    val minC = min(r, min(g, b))
+                    val currentSat = if (maxC > 1e-4f) (maxC - minC) / maxC else 0f
+                    factor *= 1f + vibrance * (1f - currentSat)
+                }
+                if (saturation != 0f) factor *= 1f + saturation
+                if (factor < 0f) factor = 0f
+                r = gray + (r - gray) * factor
+                g = gray + (g - gray) * factor
+                b = gray + (b - gray) * factor
+            }
+
+            if (hasBands) {
+                val maxC = max(r, max(g, b))
+                val minC = min(r, min(g, b))
+                val chroma = maxC - minC
+                if (chroma > 1e-4f) {
+                    val hue = hueDegrees(r, g, b, maxC, chroma)
+                    val hi = hue.toInt().coerceIn(0, 359)
+                    var wHue = 0f
+                    var wSat = 0f
+                    var wLum = 0f
+                    for (band in 0 until BAND_COUNT) {
+                        val w = BAND_WEIGHTS[band][hi]
+                        if (w > 0f) {
+                            wHue += w * hueShift[band]
+                            wSat += w * satAdjust[band]
+                            wLum += w * lumAdjust[band]
+                        }
+                    }
+                    if (wHue != 0f || wSat != 0f || wLum != 0f) {
+                        val l = (maxC + minC) * 0.5f
+                        val sat = if (l > 0.5f) {
+                            chroma / (2f - maxC - minC).coerceAtLeast(1e-5f)
+                        } else {
+                            chroma / (maxC + minC).coerceAtLeast(1e-5f)
+                        }
+                        val newHue = ((hue + wHue * 30f) % 360f + 360f) % 360f
+                        val newSat = (sat * (1f + wSat)).coerceIn(0f, 1f)
+                        val newLum = (l + wLum * 0.35f).coerceIn(0f, 1f)
+                        val rgb = hslToRgb(newHue / 360f, newSat, newLum)
+                        r = rgb[0]
+                        g = rgb[1]
+                        b = rgb[2]
+                    }
+                }
+            }
+
+            if (hasGrading) {
+                val lum = (0.2126f * r + 0.7152f * g + 0.0722f * b).coerceIn(0f, 1f)
+                val shifted = (lum + balance * 0.25f).coerceIn(0f, 1f)
+                val wShadow = (1f - 2f * shifted).coerceIn(0f, 1f)
+                val wHigh = (2f * shifted - 1f).coerceIn(0f, 1f)
+                val wMid = (1f - wShadow - wHigh).coerceIn(0f, 1f)
+                if (shadowSat > 0f && wShadow > 0f) {
+                    val k = wShadow * shadowSat
+                    r += k * shadowChroma[0]; g += k * shadowChroma[1]; b += k * shadowChroma[2]
+                }
+                if (midSat > 0f && wMid > 0f) {
+                    val k = wMid * midSat
+                    r += k * midChroma[0]; g += k * midChroma[1]; b += k * midChroma[2]
+                }
+                if (highSat > 0f && wHigh > 0f) {
+                    val k = wHigh * highSat
+                    r += k * highChroma[0]; g += k * highChroma[1]; b += k * highChroma[2]
+                }
+            }
+
+            rs[index] = r
+            gs[index] = g
+            bs[index] = b
+        }
+    }
+
     companion object {
 
         /** 色系数量（与 [HslColor] 顺序一致） */
