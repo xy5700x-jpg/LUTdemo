@@ -5,6 +5,7 @@ import android.net.Uri
 import com.example.lutdemo.core.ExifInfo
 import com.example.lutdemo.core.image.HistogramData
 import com.example.lutdemo.core.params.EditParams
+import com.example.lutdemo.core.params.Snapshot
 
 /** 一个内置风格的预览（缩略图已套好该风格） */
 data class LutPreview(
@@ -22,7 +23,13 @@ enum class EditorTool(val label: String) {
     COLOR("颜色"),
     HSL("混色"),
     GRADING("分级"),
+    LOCAL("局部"),
+    DETAIL("细节"),
     EFFECTS("效果"),
+    FILM("胶片"),
+    FRAME("画框"),
+    GEOMETRY("裁剪"),
+    HEAL("修复"),
     LUT("LUT"),
     WATERMARK("水印")
 }
@@ -30,15 +37,17 @@ enum class EditorTool(val label: String) {
 /**
  * Demo 页面的完整 UI 状态。
  *
- * @param original  原图（预览尺寸，已按 EXIF 旋正，并按当前旋转/翻转几何变换）
- * @param processed 调色 + 水印后的预览图
- * @param params    当前全部编辑参数（同时也是预设序列化的内容）
- * @param histogram 当前效果图的直方图（RGB + 亮度）
- * @param crashLog  上次崩溃堆栈（有值时弹窗展示，看过即清）
+ * @param original      原图（预览尺寸，已按 EXIF 旋正，并按当前裁剪 / 几何变换、修复处理）
+ * @param sourcePreview 未经任何几何 / 裁剪 / 修复处理的原始预览（裁剪编辑器画框用）
+ * @param processed     调色 + 水印 / 画框后的预览图
+ * @param params        当前全部编辑参数（同时也是预设序列化的内容）
+ * @param histogram     当前效果图的直方图（RGB + 亮度）
+ * @param snapshots     命名快照列表
  */
 data class EditorUiState(
     val imageUri: Uri? = null,
     val original: Bitmap? = null,
+    val sourcePreview: Bitmap? = null,
     val processed: Bitmap? = null,
     val exif: ExifInfo? = null,
     val params: EditParams = EditParams(),
@@ -48,6 +57,18 @@ data class EditorUiState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val eyedropperActive: Boolean = false,
+    /** 局部蒙版：当前选中的蒙版 id 与「在画面上取点」状态 */
+    val selectedMaskId: Long? = null,
+    val maskTapActive: Boolean = false,
+    /** 画笔新笔触半径（占短边比例） */
+    val brushRadius: Float = 0.08f,
+    /** 修复笔：模式开关与半径（短边百分比） */
+    val healMode: Boolean = false,
+    val healRadiusPercent: Float = 2.5f,
+    val snapshots: List<Snapshot> = emptyList(),
+    /** 启动时检测到上次未完成的草稿 */
+    val draftAvailable: Boolean = false,
+    val referenceBusy: Boolean = false,
     val batchRunning: Boolean = false,
     val batchTotal: Int = 0,
     val batchDone: Int = 0,

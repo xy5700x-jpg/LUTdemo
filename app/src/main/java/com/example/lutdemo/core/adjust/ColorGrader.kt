@@ -28,7 +28,8 @@ object ColorGrader {
         internal val colorOps: ColorOps?,
         internal val grain: Float,
         internal val grainSize: Float,
-        internal val vignette: Float
+        internal val vignette: Float,
+        internal val leak: Float
     )
 
     /**
@@ -44,13 +45,15 @@ object ColorGrader {
         val colorOps = ColorOps.from(adj, params.hsl, params.colorGrading)
         val grain = adj.grain.coerceIn(0f, 100f)
         val vignette = adj.vignette.coerceIn(0f, 100f)
-        if (luts == null && colorOps == null && grain <= 0f && vignette <= 0f) return null
+        val leak = params.film.lightLeak.coerceIn(0f, 100f)
+        if (luts == null && colorOps == null && grain <= 0f && vignette <= 0f && leak <= 0f) return null
         return Prepared(
             luts = luts,
             colorOps = colorOps,
             grain = grain,
             grainSize = adj.grainSize.coerceIn(0f, 100f),
-            vignette = vignette
+            vignette = vignette,
+            leak = leak
         )
     }
 
@@ -96,6 +99,11 @@ object ColorGrader {
         // 2) 跨通道颜色运算（自然饱和度 / 饱和度 / 混色 / 色彩分级）
         prepared.colorOps?.apply(pixels, total)
 
+        // 2.5) 漏光：从右上角斜向渗入的暖色光斑（screen 混合，纯解析式，分条安全）
+        if (prepared.leak > 0f) {
+            applyLightLeak(pixels, width, rows, yOffset, fullHeight, prepared.leak, total)
+        }
+
         // 3) 颗粒
         if (prepared.grain > 0f) {
             GrainEffect.apply(pixels, width, rows, yOffset, fullHeight, prepared.grain, prepared.grainSize)
@@ -104,6 +112,55 @@ object ColorGrader {
         // 4) 暗角
         if (prepared.vignette > 0f) {
             applyVignette(pixels, width, rows, yOffset, fullHeight, prepared.vignette, total)
+        }
+    }
+
+    /**
+     * 漏光：以右上角为光源的暖色光晕，随距离平滑衰减，screen 混合（只提亮不压暗）。
+     * 纯解析计算，依赖全局坐标，分条处理与整图结果一致。
+     */
+    private fun applyLightLeak(
+        pixels: IntArray,
+        width: Int,
+        rows: Int,
+        yOffset: Int,
+        fullHeight: Int,
+        leak: Float,
+        total: Int
+    ) {
+        if (width <= 1 || fullHeight <= 1) return
+        val amount = leak.coerceIn(0f, 100f) / 100f
+        val diagonal = kotlin.math.sqrt((width * width + fullHeight * fullHeight).toFloat())
+        val dx2 = FloatArray(width) { x ->
+            val dx = (width - x).toFloat()
+            dx * dx
+        }
+        // 暖色光：R 强、G 中、B 弱
+        val leakR = 255f * 0.85f
+        val leakG = 168f * 0.85f
+        val leakB = 96f * 0.85f
+        for (y in 0 until rows) {
+            val rowStart = y * width
+            if (rowStart >= total) break
+            val dy = ((y + yOffset) + 0.5f).toFloat()
+            val dy2 = dy * dy
+            for (x in 0 until width) {
+                val index = rowStart + x
+                if (index >= total) break
+                val dist = kotlin.math.sqrt(dx2[x] + dy2) / diagonal
+                // 距离 0.15 内最亮，到 0.95 衰减为 0
+                val t = ((0.95f - dist) / 0.8f).coerceIn(0f, 1f)
+                val weight = t * t * amount
+                if (weight <= 0.001f) continue
+                val color = pixels[index]
+                val r = ((color shr 16) and 0xFF).toFloat()
+                val g = ((color shr 8) and 0xFF).toFloat()
+                val b = (color and 0xFF).toFloat()
+                val nr = clampByte(255f - (255f - r) * (255f - leakR * weight) / 255f)
+                val ng = clampByte(255f - (255f - g) * (255f - leakG * weight) / 255f)
+                val nb = clampByte(255f - (255f - b) * (255f - leakB * weight) / 255f)
+                pixels[index] = (color and 0xFF000000.toInt()) or (nr shl 16) or (ng shl 8) or nb
+            }
         }
     }
 

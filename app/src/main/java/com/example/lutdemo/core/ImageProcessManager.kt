@@ -5,12 +5,17 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.lutdemo.core.adjust.ColorGrader
+import com.example.lutdemo.core.adjust.ColorMatcher
+import com.example.lutdemo.core.adjust.HealProcessor
+import com.example.lutdemo.core.adjust.LocalMaskApplier
+import com.example.lutdemo.core.adjust.SpatialEffects
 import com.example.lutdemo.core.export.ImageExporter
 import com.example.lutdemo.core.lut.BuiltInLuts
 import com.example.lutdemo.core.lut.CubeLut
 import com.example.lutdemo.core.lut.CubeLutParser
 import com.example.lutdemo.core.lut.LutProcessor
 import com.example.lutdemo.core.params.EditParams
+import com.example.lutdemo.core.watermark.FrameRenderer
 import com.example.lutdemo.core.watermark.WatermarkRenderer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -172,8 +177,9 @@ class ImageProcessManager(private val context: Context) {
     ): Bitmap = withContext(Dispatchers.Default) {
         val work = source.copy(Bitmap.Config.ARGB_8888, true)
             ?: throw IOException("无法复制位图")
-        processInPlace(work, params, exif)
-        work
+        val result = processInPlace(work, params, exif)
+        if (result !== work) work.recycle()
+        result
     }
 
     /**
@@ -201,17 +207,21 @@ class ImageProcessManager(private val context: Context) {
         } ?: throw IOException("无法解码原图")
 
         val source = withContext(Dispatchers.Default) {
+            // 修复笔基于「几何变换之前」的源图坐标，所以先在解码结果上做局部修复
+            if (params.healSpots.isNotEmpty()) HealProcessor.apply(decoded, params.healSpots)
             val transformed = GeometryTransformer.transform(decoded, params.geometry, requireMutable = true)
             if (transformed !== decoded) decoded.recycle()
             transformed
         }
 
+        var finalBitmap: Bitmap? = null
         try {
-            withContext(Dispatchers.Default) { processInPlace(source, params, exif) }
+            finalBitmap = withContext(Dispatchers.Default) { processInPlace(source, params, exif) }
+            val output = finalBitmap
             return withContext(Dispatchers.IO) {
                 ImageExporter.save(
                     context = context,
-                    bitmap = source,
+                    bitmap = output,
                     format = format,
                     quality = quality,
                     exifSource = sourceUri,
@@ -219,7 +229,8 @@ class ImageProcessManager(private val context: Context) {
                 )
             }
         } finally {
-            source.recycle()
+            if (finalBitmap != null && finalBitmap !== source) finalBitmap.recycle()
+            if (!source.isRecycled) source.recycle()
         }
     }
 
@@ -238,14 +249,15 @@ class ImageProcessManager(private val context: Context) {
      * 峰值内存 ≈ 位图本身 + 一条缓冲（约 8MB），所以 24MP 原图也不需要降采样。
      * 调色的查表在循环外只构建一次，逐条带复用。
      */
-    private fun processInPlace(bitmap: Bitmap, params: EditParams, exif: ExifInfo?) {
+    private fun processInPlace(bitmap: Bitmap, params: EditParams, exif: ExifInfo?): Bitmap {
         val width = bitmap.width
         val height = bitmap.height
-        if (width <= 0 || height <= 0) return
+        if (width <= 0 || height <= 0) return bitmap
 
         val lut = params.lutPath?.let { lutOf(it) }
         val useLut = lut != null && params.lutStrength > 0f
         val prepared = ColorGrader.prepare(params)
+        val masks = LocalMaskApplier.prepare(params.localMasks)
 
         val bandHeight = (BAND_PIXELS / width).coerceAtLeast(1).coerceAtMost(height)
         val pixels = IntArray(width * bandHeight)
@@ -260,7 +272,7 @@ class ImageProcessManager(private val context: Context) {
             if (useLut) {
                 LutProcessor.mapPixels(pixels, lut!!, params.lutStrength, count)
             }
-            // 2) 调色管线（颗粒与暗角按全局坐标计算）
+            // 2) 调色管线（颗粒 / 暗角 / 漏光按全局坐标计算）
             if (prepared != null) {
                 ColorGrader.apply(
                     pixels = pixels,
@@ -272,12 +284,62 @@ class ImageProcessManager(private val context: Context) {
                     count = count
                 )
             }
+            // 3) 局部蒙版（线性渐变 / 径向 / 画笔）
+            if (masks != null) {
+                LocalMaskApplier.apply(
+                    pixels = pixels,
+                    width = width,
+                    rows = rows,
+                    yOffset = y,
+                    fullHeight = height,
+                    prepared = masks,
+                    count = count
+                )
+            }
             bitmap.setPixels(pixels, 0, width, 0, y, width, rows)
             y += rows
         }
 
-        // 3) 文字水印（画在调色后的图上）
-        WatermarkRenderer.render(bitmap, params.watermark, exif)
+        // 4) 空间滤波：细节（锐化 / 清晰度 / 去雾 / 降噪）与胶片氛围（辉光 / 柔焦 / 色差）
+        if (!SpatialEffects.isNeutral(params.detail, params.film)) {
+            SpatialEffects.apply(bitmap, params.detail, params.film)
+        }
+
+        // 5) 文字水印（画在调色后的图上）
+        val working = WatermarkRenderer.render(bitmap, params.watermark, exif)
+
+        // 6) 留白画框 + EXIF 参数文字（生成新位图）
+        val framed = FrameRenderer.apply(working, params.frame, exif)
+        if (framed !== working) {
+            if (working !== bitmap) working.recycle()
+            return framed
+        }
+        return working
+    }
+
+    /**
+     * 分析一张图片的整体色彩统计（参考图追色用）。解码到 96px 小图，速度快、内存小。
+     */
+    suspend fun imageStats(uri: Uri): ColorMatcher.ImageStats? = withContext(Dispatchers.IO) {
+        val bitmap = BitmapLoader.decode(context.contentResolver, uri, 96) ?: return@withContext null
+        try {
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            ColorMatcher.stats(pixels)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    /**
+     * 把预设包里的 LUT 字节写入应用私有目录并解析（导入分享包用）。
+     * 返回落盘后的绝对路径。
+     */
+    fun importLutBytes(name: String, bytes: ByteArray): String {
+        val target = File(lutDir(), sanitizeFileName(name))
+        target.writeBytes(bytes)
+        lutCache[target.absolutePath] = CubeLutParser.parse(target)
+        return target.absolutePath
     }
 
     /** LUT 落盘目录 */

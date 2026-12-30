@@ -1,0 +1,225 @@
+package com.example.lutdemo.ui.sections
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.example.lutdemo.core.params.LocalMask
+import com.example.lutdemo.core.params.MaskType
+import com.example.lutdemo.ui.EditorUiState
+import com.example.lutdemo.ui.EditorViewModel
+import com.example.lutdemo.ui.components.AdjustSlider
+import com.example.lutdemo.ui.components.SectionCard
+import kotlin.math.roundToInt
+
+/**
+ * 「局部」分页：线性渐变 / 径向 / 画笔三种自研蒙版，
+ * 每个蒙版可单独设置曝光、对比度、色温、色调、饱和度、自然饱和度。
+ */
+@Composable
+fun LocalSection(state: EditorUiState, viewModel: EditorViewModel) {
+    val masks = state.params.localMasks
+
+    SectionCard(title = "添加蒙版") {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MaskType.entries.forEach { type ->
+                OutlinedButton(
+                    onClick = { viewModel.addMask(type) },
+                    modifier = Modifier.weight(1f)
+                ) { Text(type.label) }
+            }
+        }
+        Text(
+            text = "局部蒙版只影响选中区域：线性渐变适合压暗天空 / 提亮前景，径向适合给主体补光，" +
+                "画笔可以点按叠加笔触；全部参数可序列化进预设，预览与导出完全一致。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    if (masks.isEmpty()) {
+        SectionCard(title = "当前没有局部蒙版") {
+            Text(
+                text = "在上方添加一个后，画面下方会出现「取点」按钮，可在预览上直接指定位置。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+
+    masks.forEach { mask ->
+        val selected = mask.id == state.selectedMaskId
+        SectionCard(title = mask.name + if (selected) "（编辑中）" else "") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = selected,
+                    onClick = { viewModel.selectMask(mask.id) },
+                    label = { Text(if (selected) "正在编辑" else "编辑") }
+                )
+                FilterChip(
+                    selected = mask.enabled,
+                    onClick = { viewModel.updateMask(mask.id) { it.copy(enabled = !it.enabled) } },
+                    label = { Text(if (mask.enabled) "已启用" else "已停用") }
+                )
+                TextButton(onClick = { viewModel.removeMask(mask.id) }) { Text("删除") }
+            }
+            if (selected) {
+                MaskEditor(mask = mask, state = state, viewModel = viewModel)
+            } else {
+                val adj = mask.adjustments
+                Text(
+                    text = "曝光 ${adj.exposure.roundToInt()} · 对比 ${adj.contrast.roundToInt()} · " +
+                        "饱和 ${adj.saturation.roundToInt()}" +
+                        if (!mask.hasArea) "（还没有画区域）" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MaskEditor(mask: LocalMask, state: EditorUiState, viewModel: EditorViewModel) {
+    val id = mask.id
+    // ---- 区域形状
+    when (mask.type) {
+        MaskType.LINEAR -> {
+            AdjustSlider(
+                label = "方向角度",
+                value = mask.angle,
+                valueRange = 0f..360f,
+                valueText = "${mask.angle.roundToInt()}°",
+                onChange = { v -> viewModel.updateMask(id) { it.copy(angle = v) } }
+            )
+            AdjustSlider(
+                label = "渐变位置",
+                value = mask.position,
+                valueRange = 0f..1f,
+                valueText = "${(mask.position * 100).roundToInt()}%",
+                onChange = { v -> viewModel.updateMask(id) { it.copy(position = v) } }
+            )
+            AdjustSlider(
+                label = "羽化宽度",
+                value = mask.feather,
+                valueRange = 0.02f..1f,
+                valueText = "${(mask.feather * 100).roundToInt()}%",
+                onChange = { v -> viewModel.updateMask(id) { it.copy(feather = v) } }
+            )
+        }
+
+        MaskType.RADIAL -> {
+            AdjustSlider(
+                label = "水平半径",
+                value = mask.radiusU,
+                valueRange = 0.05f..0.9f,
+                valueText = "${(mask.radiusU * 100).roundToInt()}%",
+                onChange = { v -> viewModel.updateMask(id) { it.copy(radiusU = v) } }
+            )
+            AdjustSlider(
+                label = "垂直半径",
+                value = mask.radiusV,
+                valueRange = 0.05f..0.9f,
+                valueText = "${(mask.radiusV * 100).roundToInt()}%",
+                onChange = { v -> viewModel.updateMask(id) { it.copy(radiusV = v) } }
+            )
+            AdjustSlider(
+                label = "羽化",
+                value = mask.feather,
+                valueRange = 0.02f..1f,
+                valueText = "${(mask.feather * 100).roundToInt()}%",
+                onChange = { v -> viewModel.updateMask(id) { it.copy(feather = v) } }
+            )
+            FilterChip(
+                selected = mask.invert,
+                onClick = { viewModel.updateMask(id) { it.copy(invert = !it.invert) } },
+                label = { Text(if (mask.invert) "反向：只影响外部" else "正向：只影响内部") }
+            )
+        }
+
+        MaskType.BRUSH -> {
+            AdjustSlider(
+                label = "笔触大小",
+                value = state.brushRadius,
+                valueRange = 0.01f..0.4f,
+                valueText = "${(state.brushRadius * 100).roundToInt()}%",
+                onChange = { v -> viewModel.setBrushRadius(v) }
+            )
+            Text(
+                text = "已落笔 ${mask.stamps.size} 个笔触",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (mask.stamps.isNotEmpty()) {
+                TextButton(onClick = { viewModel.updateMask(id) { it.copy(stamps = it.stamps.dropLast(1)) } }) {
+                    Text("撤销最后一笔")
+                }
+                TextButton(onClick = { viewModel.updateMask(id) { it.copy(stamps = emptyList()) } }) {
+                    Text("清空笔触")
+                }
+            }
+        }
+    }
+
+    // 取点开关（画笔 / 径向 / 线性都可在画面上点选）
+    val tapLabel = when (mask.type) {
+        MaskType.RADIAL -> if (state.maskTapActive) "点画面设置中心（进行中）" else "点画面设置中心"
+        MaskType.BRUSH -> if (state.maskTapActive) "在画面上点按落笔（进行中）" else "在画面上落笔"
+        MaskType.LINEAR -> if (state.maskTapActive) "点画面设置渐变位置（进行中）" else "点画面设置渐变位置"
+    }
+    FilterChip(
+        selected = state.maskTapActive,
+        onClick = viewModel::toggleMaskTap,
+        label = { Text(tapLabel) }
+    )
+
+    // ---- 区域内的调整量
+    val adj = mask.adjustments
+    AdjustSlider(
+        label = "曝光",
+        value = adj.exposure,
+        valueRange = -100f..100f,
+        onChange = { v -> viewModel.updateMask(id) { it.copy(adjustments = it.adjustments.copy(exposure = v)) } }
+    )
+    AdjustSlider(
+        label = "对比度",
+        value = adj.contrast,
+        valueRange = -100f..100f,
+        onChange = { v -> viewModel.updateMask(id) { it.copy(adjustments = it.adjustments.copy(contrast = v)) } }
+    )
+    AdjustSlider(
+        label = "色温",
+        value = adj.temperature,
+        valueRange = -100f..100f,
+        onChange = { v -> viewModel.updateMask(id) { it.copy(adjustments = it.adjustments.copy(temperature = v)) } }
+    )
+    AdjustSlider(
+        label = "色调",
+        value = adj.tint,
+        valueRange = -100f..100f,
+        onChange = { v -> viewModel.updateMask(id) { it.copy(adjustments = it.adjustments.copy(tint = v)) } }
+    )
+    AdjustSlider(
+        label = "饱和度",
+        value = adj.saturation,
+        valueRange = -100f..100f,
+        onChange = { v -> viewModel.updateMask(id) { it.copy(adjustments = it.adjustments.copy(saturation = v)) } }
+    )
+    AdjustSlider(
+        label = "自然饱和度",
+        value = adj.vibrance,
+        valueRange = -100f..100f,
+        onChange = { v -> viewModel.updateMask(id) { it.copy(adjustments = it.adjustments.copy(vibrance = v)) } }
+    )
+}

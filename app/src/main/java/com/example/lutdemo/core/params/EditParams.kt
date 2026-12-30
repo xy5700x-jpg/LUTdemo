@@ -75,10 +75,22 @@ data class EditParams(
     val hsl: HslAdjustments = HslAdjustments(),
     val colorGrading: ColorGrading = ColorGrading(),
     val geometry: Geometry = Geometry(),
-    val watermark: WatermarkConfig = WatermarkConfig()
+    val watermark: WatermarkConfig = WatermarkConfig(),
+    /** 细节：锐化 / 清晰度 / 去雾 / 降噪 */
+    val detail: DetailAdjustments = DetailAdjustments(),
+    /** 胶片氛围：辉光 / 漏光 / 柔焦 / 色差 */
+    val film: FilmEffects = FilmEffects(),
+    /** 留白画框 + EXIF 参数文字 */
+    val frame: FrameConfig = FrameConfig(),
+    /** 局部蒙版（线性渐变 / 径向 / 画笔） */
+    val localMasks: List<LocalMask> = emptyList(),
+    /** 修复笔（克隆修复点，坐标基于源图） */
+    val healSpots: List<HealSpot> = emptyList()
 ) {
-    /** 除水印 / 几何外，是否没有任何画面调整（LUT 也不算） */
+    /** 除水印 / 几何 / 修复外，是否没有任何画面调整（LUT 也不算） */
     val hasNoColorEdits: Boolean
         get() = lutPath == null && adjustments.isNeutral &&
-            toneCurve.isIdentity && hsl.isNeutral && colorGrading.isNeutral
+            toneCurve.isIdentity && hsl.isNeutral && colorGrading.isNeutral &&
+            detail.isNeutral && film.isNeutral &&
+            localMasks.none { it.isEffective }
 }

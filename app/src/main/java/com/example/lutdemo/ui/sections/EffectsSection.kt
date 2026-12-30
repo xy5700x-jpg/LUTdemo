@@ -4,9 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -17,7 +15,8 @@ import com.example.lutdemo.ui.components.AdjustSlider
 import com.example.lutdemo.ui.components.SectionCard
 
 /**
- * 「效果」分页：颗粒（强度 / 大小）、暗角，以及非破坏性的旋转 / 翻转。
+ * 「效果」分页：颗粒（强度 / 大小）与暗角。
+ * 旋转 / 翻转 / 裁剪 / 拉直等几何操作在「裁剪」分页。
  */
 @Composable
 fun EffectsSection(state: EditorUiState, viewModel: EditorViewModel) {
@@ -51,48 +50,17 @@ fun EffectsSection(state: EditorUiState, viewModel: EditorViewModel) {
         )
     }
 
-    SectionCard(title = "旋转与翻转") {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedButton(
-                onClick = { viewModel.updateGeometry { it.rotateCounterClockwise() } },
+    if (!geometry.isIdentity) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "当前已有裁剪 / 旋转 / 拉直设置，可在「裁剪」分页查看与调整。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.weight(1f)
-            ) { Text("左转 90°") }
-            OutlinedButton(
-                onClick = { viewModel.updateGeometry { it.rotateClockwise() } },
-                modifier = Modifier.weight(1f)
-            ) { Text("右转 90°") }
+            )
+            androidx.compose.material3.TextButton(
+                onClick = { viewModel.updateGeometry { Geometry() } }
+            ) { Text("复位几何") }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedButton(
-                onClick = { viewModel.updateGeometry { it.toggleFlipHorizontal() } },
-                modifier = Modifier.weight(1f)
-            ) { Text(if (geometry.flipHorizontal) "取消水平翻转" else "水平翻转") }
-            OutlinedButton(
-                onClick = { viewModel.updateGeometry { it.toggleFlipVertical() } },
-                modifier = Modifier.weight(1f)
-            ) { Text(if (geometry.flipVertical) "取消垂直翻转" else "垂直翻转") }
-        }
-        if (!geometry.isIdentity) {
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Text("当前：旋转 ${geometry.rotation}°" +
-                    (if (geometry.flipHorizontal) " · 水平翻转" else "") +
-                    (if (geometry.flipVertical) " · 垂直翻转" else ""),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary)
-            }
-            TextButton(onClick = { viewModel.updateGeometry { Geometry() } }) { Text("复位几何") }
-        }
-        Text(
-            text = "旋转与翻转是非破坏性的：只在预览和导出时应用，原图不会被修改；" +
-                "水印位置会跟随旋转后的画面。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }

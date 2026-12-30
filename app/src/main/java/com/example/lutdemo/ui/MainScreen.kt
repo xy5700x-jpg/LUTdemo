@@ -48,16 +48,23 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.lutdemo.core.ExifInfo
 import com.example.lutdemo.core.export.ImageExporter
+import com.example.lutdemo.core.params.EditParams
 import com.example.lutdemo.ui.components.AdjustSlider
 import com.example.lutdemo.ui.components.ChipSelector
 import com.example.lutdemo.ui.components.CompareMode
 import com.example.lutdemo.ui.components.CompareView
 import com.example.lutdemo.ui.sections.ColorSection
 import com.example.lutdemo.ui.sections.CurveSection
+import com.example.lutdemo.ui.sections.DetailSection
 import com.example.lutdemo.ui.sections.EffectsSection
+import com.example.lutdemo.ui.sections.FilmSection
+import com.example.lutdemo.ui.sections.FrameSection
+import com.example.lutdemo.ui.sections.GeometrySection
 import com.example.lutdemo.ui.sections.GradingSection
+import com.example.lutdemo.ui.sections.HealSection
 import com.example.lutdemo.ui.sections.HslSection
 import com.example.lutdemo.ui.sections.LightSection
+import com.example.lutdemo.ui.sections.LocalSection
 import com.example.lutdemo.ui.sections.LutSection
 import com.example.lutdemo.ui.sections.PresetsSection
 import com.example.lutdemo.ui.sections.WatermarkSection
@@ -109,13 +116,34 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri -> uri?.let(viewModel::exportPreset) }
 
-    // 批量导出：多选图片 → 依次套用当前参数导出
+    // 参考图追色：选一张参考图 → 分析统计 → 自动套参数
+    val pickReference = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri -> uri?.let(viewModel::matchReference) }
+
+    // 分享包 zip 导入 / 导出
+    val pickBundleImport = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let(viewModel::importBundle) }
+    val createBundleDoc = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri -> uri?.let(viewModel::exportBundle) }
+
+    // 批量导出：多选图片 → 依次套用当前参数（或快照参数）导出
     var batchOptions by remember { mutableStateOf(BatchOptions()) }
+    var batchOverride by remember { mutableStateOf<EditParams?>(null) }
     val batchContract = remember { ActivityResultContracts.PickMultipleVisualMedia() }
     val pickBatch = rememberLauncherForActivityResult(contract = batchContract) { uris ->
         if (uris.isNotEmpty()) {
-            viewModel.exportBatch(uris, batchOptions.format, batchOptions.quality, batchOptions.keepExif)
+            viewModel.exportBatch(
+                uris,
+                batchOptions.format,
+                batchOptions.quality,
+                batchOptions.keepExif,
+                batchOverride
+            )
         }
+        batchOverride = null
     }
 
     var showExportDialog by remember { mutableStateOf(false) }
@@ -146,7 +174,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "EXIF · 3D LUT · 曲线 · 混色 · 分级 · 水印",
+                        text = "LUT · 曲线 · 局部 · 细节 · 胶片 · 裁剪 · 修复 · 画框",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -243,6 +271,18 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                             label = { Text("吸管") }
                         )
                     }
+                    val tapHint: String? = when {
+                        state.eyedropperActive -> "吸管已开启：点画面中性灰区域"
+                        state.healMode -> "修复模式：点画面上的污点"
+                        state.maskTapActive -> "局部蒙版：点画面取点"
+                        else -> null
+                    }
+                    val onCanvasTap: ((Float, Float) -> Unit)? = when {
+                        state.eyedropperActive -> viewModel::onPickColor
+                        state.healMode -> viewModel::onHealTap
+                        state.maskTapActive -> viewModel::onMaskTap
+                        else -> null
+                    }
                     CompareView(
                         original = original,
                         processed = processed,
@@ -250,8 +290,8 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                         modifier = Modifier.height(320.dp),
                         showHistogram = state.showHistogram,
                         histogram = state.histogram,
-                        pickMode = state.eyedropperActive,
-                        onPickColor = viewModel::onPickColor
+                        tapHint = tapHint,
+                        onTap = onCanvasTap
                     )
                     ExifSummary(state.exif)
                     state.aiSummary?.let { summary ->
@@ -262,7 +302,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                         )
                     }
                     Text(
-                        text = "长按预览看原图；分屏模式拖动分割线；「吸管」可点画面中性灰校准白平衡",
+                        text = "长按预览看原图；分屏模式拖动分割线；「吸管」校准白平衡；「修复 / 局部」可点画面取点",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -281,7 +321,21 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                     state = state,
                     viewModel = viewModel,
                     onImportPreset = { pickPresetImport.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                    onExportPreset = { createPresetDoc.launch("lutdemo-preset.json") }
+                    onExportPreset = { createPresetDoc.launch("lutdemo-preset.json") },
+                    onPickReference = {
+                        pickReference.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onExportBundle = { createBundleDoc.launch("lutdemo-bundle.zip") },
+                    onImportBundle = { pickBundleImport.launch(arrayOf("application/zip", "*/*")) },
+                    onBatchSnapshot = { snapshot ->
+                        batchOverride = snapshot.params
+                        batchOptions = BatchOptions()
+                        pickBatch.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
                 )
 
                 EditorTool.LIGHT -> LightSection(state, viewModel)
@@ -289,7 +343,13 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 EditorTool.COLOR -> ColorSection(state, viewModel)
                 EditorTool.HSL -> HslSection(state, viewModel)
                 EditorTool.GRADING -> GradingSection(state, viewModel)
+                EditorTool.LOCAL -> LocalSection(state, viewModel)
+                EditorTool.DETAIL -> DetailSection(state, viewModel)
                 EditorTool.EFFECTS -> EffectsSection(state, viewModel)
+                EditorTool.FILM -> FilmSection(state, viewModel)
+                EditorTool.FRAME -> FrameSection(state, viewModel)
+                EditorTool.GEOMETRY -> GeometrySection(state, viewModel)
+                EditorTool.HEAL -> HealSection(state, viewModel)
                 EditorTool.LUT -> LutSection(
                     state = state,
                     onImportLut = { pickLut.launch(arrayOf("*/*")) },
@@ -334,6 +394,26 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 pickBatch.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                 )
+            }
+        )
+    }
+
+    // 上次未完成的草稿：启动时询问是否恢复
+    if (state.draftAvailable) {
+        AlertDialog(
+            onDismissRequest = viewModel::discardDraft,
+            title = { Text("恢复上次的编辑？") },
+            text = {
+                Text(
+                    text = "检测到上次退出前未完成的调色参数，可以继续编辑上次那张图（如果图片已被系统清理，将无法恢复）。",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::restoreDraft) { Text("恢复") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::discardDraft) { Text("放弃") }
             }
         )
     }

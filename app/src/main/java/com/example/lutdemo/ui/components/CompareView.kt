@@ -59,7 +59,8 @@ enum class CompareMode {
  * 交互：
  * - 点按 / 横向拖动：移动分割线
  * - 长按：临时显示原图，松手恢复（Lightroom / Snapseed 的经典手势）
- * - [pickMode] 开启时：点按画面不做分割，而是把归一化坐标回调给 [onPickColor]（白平衡吸管）
+ * - [tapHint] 非空时进入取点模式：点按画面不做分割，而是把归一化坐标回调给 [onTap]
+ *   （吸管取色 / 局部蒙版取点 / 修复笔点选共用）
  * - [showHistogram]：右上角叠加直方图小窗
  *
  * @param fraction 左侧显示原图的比例 0f..1f（由内部维护，可通过 [onFractionChange] 联动外部）
@@ -74,8 +75,8 @@ fun CompareView(
     onFractionChange: (Float) -> Unit = {},
     showHistogram: Boolean = false,
     histogram: HistogramData? = null,
-    pickMode: Boolean = false,
-    onPickColor: ((Float, Float) -> Unit)? = null
+    tapHint: String? = null,
+    onTap: ((Float, Float) -> Unit)? = null
 ) {
     var splitFraction by remember { mutableFloatStateOf(fraction) }
     var holdingOriginal by remember { mutableStateOf(false) }
@@ -87,8 +88,8 @@ fun CompareView(
 
     // 手势协程里要读到最新值，用 rememberUpdatedState 避免重启 pointerInput
     val currentOriginal by rememberUpdatedState(original)
-    val currentPickMode by rememberUpdatedState(pickMode)
-    val currentOnPickColor by rememberUpdatedState(onPickColor)
+    val currentTapMode by rememberUpdatedState(tapHint != null)
+    val currentOnTap by rememberUpdatedState(onTap)
 
     Box(
         modifier = modifier
@@ -102,8 +103,8 @@ fun CompareView(
                     val height = size.height.toFloat()
                     if (width <= 0f || height <= 0f) return@awaitEachGesture
 
-                    if (currentPickMode) {
-                        // 吸管模式：等手指抬起再取点
+                    if (currentTapMode) {
+                        // 取点模式：等手指抬起再取点
                         var upPosition: Offset? = null
                         while (true) {
                             val event = awaitPointerEvent()
@@ -116,10 +117,10 @@ fun CompareView(
                         upPosition?.let { pos ->
                             val bitmap = currentOriginal
                             val uv = mapToImage(pos.x, pos.y, width, height, bitmap.width, bitmap.height)
-                            if (uv != null) currentOnPickColor?.invoke(uv.first, uv.second)
+                            if (uv != null) currentOnTap?.invoke(uv.first, uv.second)
                         }
                     } else {
-                        // 非吸管模式：短按 / 横向拖动移动分割线；长按临时看原图
+                        // 普通模式：短按 / 横向拖动移动分割线；长按临时看原图
                         var longPressed = false
                         var dragging = false
                         val startX = down.position.x
@@ -250,8 +251,8 @@ fun CompareView(
             }
         }
 
-        // 吸管模式提示
-        if (pickMode) {
+        // 取点模式提示
+        if (tapHint != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -261,7 +262,7 @@ fun CompareView(
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Text(
-                    text = "吸管已开启：点画面中性灰区域",
+                    text = tapHint,
                     color = Color.White,
                     style = MaterialTheme.typography.labelSmall
                 )
