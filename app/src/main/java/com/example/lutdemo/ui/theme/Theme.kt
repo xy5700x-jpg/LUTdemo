@@ -1,6 +1,9 @@
 package com.example.lutdemo.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -43,7 +46,8 @@ private val DarkScheme = darkColorScheme(
 )
 
 /**
- * @param mode 主题模式；[ThemeMode.SYSTEM] 时跟随系统深浅色设置
+ * @param mode 主题模式；[ThemeMode.SYSTEM] 时跟随系统深浅色设置。
+ * 切换主题时所有颜色做 320ms 平滑过渡（animateColorAsState），不再生硬跳变。
  */
 @Composable
 fun LutDemoTheme(
@@ -55,8 +59,28 @@ fun LutDemoTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
+    val target = if (dark) DarkScheme else LightScheme
     MaterialTheme(
-        colorScheme = if (dark) DarkScheme else LightScheme,
+        colorScheme = target.animated(),
         content = content
+    )
+}
+
+/** 把目标配色方案的每个关键色做成动画色，整体平滑过渡 */
+@Composable
+private fun ColorScheme.animated(): ColorScheme {
+    @Composable
+    fun a(c: Color): Color = animateColorAsState(c, tween(320), label = "themeColor").value
+    return copy(
+        primary = a(primary),
+        onPrimary = a(onPrimary),
+        secondary = a(secondary),
+        background = a(background),
+        surface = a(surface),
+        surfaceVariant = a(surfaceVariant),
+        onSurface = a(onSurface),
+        onSurfaceVariant = a(onSurfaceVariant),
+        outline = a(outline),
+        outlineVariant = a(outlineVariant)
     )
 }

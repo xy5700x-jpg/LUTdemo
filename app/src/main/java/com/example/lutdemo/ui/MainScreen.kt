@@ -4,9 +4,20 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
@@ -22,17 +33,48 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Camera
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Colorize
+import androidx.compose.material.icons.filled.Compare
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.RawOn
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.ShowChart
+import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -42,6 +84,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -70,11 +113,17 @@ import com.example.lutdemo.core.export.ImageExporter
 import com.example.lutdemo.core.params.EditParams
 import com.example.lutdemo.core.raw.RawInfo
 import com.example.lutdemo.ui.components.AdjustSlider
+import com.example.lutdemo.ui.components.CapabilityCard
 import com.example.lutdemo.ui.components.ChipSelector
 import com.example.lutdemo.ui.components.CompareMode
 import com.example.lutdemo.ui.components.CompareView
+import com.example.lutdemo.ui.components.IconAction
+import com.example.lutdemo.ui.components.InfoPill
 import com.example.lutdemo.ui.components.ScopeView
 import com.example.lutdemo.ui.components.SectionCard
+import com.example.lutdemo.ui.components.StaggeredIn
+import com.example.lutdemo.ui.components.ToolTabBar
+import com.example.lutdemo.ui.components.pressScale
 import com.example.lutdemo.core.ai.AiBatchOptions
 import com.example.lutdemo.core.ai.AiBatchPlanner
 import com.example.lutdemo.core.ai.AiConfig
@@ -279,18 +328,20 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = 2.sp
                 )
-                TextButton(
+                IconAction(
+                    icon = when (state.themeMode) {
+                        com.example.lutdemo.ui.theme.ThemeMode.SYSTEM -> Icons.Filled.BrightnessAuto
+                        com.example.lutdemo.ui.theme.ThemeMode.LIGHT -> Icons.Filled.LightMode
+                        com.example.lutdemo.ui.theme.ThemeMode.DARK -> Icons.Filled.DarkMode
+                    },
+                    label = when (state.themeMode) {
+                        com.example.lutdemo.ui.theme.ThemeMode.SYSTEM -> "主题：随系统，点击切换"
+                        com.example.lutdemo.ui.theme.ThemeMode.LIGHT -> "主题：浅色，点击切换"
+                        com.example.lutdemo.ui.theme.ThemeMode.DARK -> "主题：深色，点击切换"
+                    },
                     onClick = viewModel::cycleThemeMode,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        when (state.themeMode) {
-                            com.example.lutdemo.ui.theme.ThemeMode.SYSTEM -> "随系统"
-                            com.example.lutdemo.ui.theme.ThemeMode.LIGHT -> "浅色"
-                            com.example.lutdemo.ui.theme.ThemeMode.DARK -> "深色"
-                        }
-                    )
-                }
+                    tint = MaterialTheme.colorScheme.primary
+                )
             }
             Text(
                 text = "LUT · 曲线 · 局部 · 细节 · 胶片 · 裁剪 · 修复 · 画框 · RAW",
@@ -299,103 +350,102 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (state.imageUri != null) {
+            // 编辑工具栏：图标化撤销 / 重做 / 重置 + AI 修图 + 金色导出 + 「更多」菜单收纳次要操作。
+            // 仅加载图片后出现，带展开动画；空态由首页导入大卡承担入口
+            AnimatedVisibility(
+                visible = state.imageUri != null,
+                enter = fadeIn(tween(260)) + expandVertically(tween(260)),
+                exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
+            ) {
+                var showMoreMenu by remember { mutableStateOf(false) }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val titleBtnPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
-                    TextButton(onClick = viewModel::undo, enabled = state.canUndo, contentPadding = titleBtnPadding) { Text("撤销") }
-                    TextButton(onClick = viewModel::redo, enabled = state.canRedo, contentPadding = titleBtnPadding) { Text("重做") }
-                    TextButton(onClick = viewModel::resetParams, contentPadding = titleBtnPadding) { Text("重置") }
-                }
-            }
-
-            // 操作按钮：仅在加载图片后出现；空态由首页导入大卡承担入口
-            if (state.imageUri != null) {
-                // 操作按钮：按钮较多，用 FlowRow 自动换行（窄屏 / 大字体不会挤出屏幕）
-                val actionPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                    IconAction(Icons.AutoMirrored.Filled.Undo, "撤销", viewModel::undo, enabled = state.canUndo)
+                    IconAction(Icons.AutoMirrored.Filled.Redo, "重做", viewModel::redo, enabled = state.canRedo)
+                    IconAction(Icons.Filled.RestartAlt, "重置全部调整", viewModel::resetParams)
+                    Spacer(Modifier.weight(1f))
+                    OutlinedButton(
+                        onClick = viewModel::openAiPanel,
+                        enabled = !state.aiLoading,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(if (state.aiLoading) "分析中" else "AI 修图")
+                    }
+                    Spacer(Modifier.width(8.dp))
                     Button(
-                        onClick = {
-                            pickImage.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        contentPadding = actionPadding
-                    ) { Text("选择图片") }
-
-                    OutlinedButton(
-                        onClick = { pickRaw.launch(arrayOf("*/*")) },
-                        contentPadding = actionPadding
-                    ) { Text("导入 RAW") }
-
-                    OutlinedButton(
-                        onClick = { pickLut.launch(arrayOf("*/*")) },
-                        contentPadding = actionPadding
-                    ) { Text("导入 LUT") }
-
-                    // 编辑 / 导出 / 批量类操作只在加载图片后出现，空态保持干净
-                    if (state.imageUri != null) {
-                        OutlinedButton(
-                            onClick = viewModel::openAiPanel,
-                            enabled = !state.aiLoading,
-                            contentPadding = actionPadding
-                        ) { Text(if (state.aiLoading) "AI…" else "AI 修图") }
-
-                        OutlinedButton(
-                            onClick = { showExportDialog = true },
-                            enabled = !state.isExporting,
-                            contentPadding = actionPadding
-                        ) { Text("导出") }
-
-                        OutlinedButton(
-                            onClick = { showBatchDialog = true },
-                            enabled = !state.batchRunning,
-                            contentPadding = actionPadding
-                        ) { Text("批量导出") }
-
-                        OutlinedButton(
-                            onClick = { showAiBatchDialog = true },
-                            enabled = !state.aiBatchRunning,
-                            contentPadding = actionPadding
-                        ) { Text(if (state.aiBatchRunning) "AI 批量…" else "AI 批量") }
-
-                        OutlinedButton(
-                            onClick = { showWorkflowDialog = true },
-                            contentPadding = actionPadding
-                        ) { Text("工作流") }
-
-                        OutlinedButton(
-                            onClick = {
+                        onClick = { showExportDialog = true },
+                        enabled = !state.isExporting,
+                        shape = RoundedCornerShape(99.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("导出")
+                    }
+                    Box {
+                        IconAction(Icons.Filled.MoreVert, "更多操作", onClick = { showMoreMenu = true })
+                        DropdownMenu(
+                            expanded = showMoreMenu,
+                            onDismissRequest = { showMoreMenu = false }
+                        ) {
+                            MoreMenuItem(Icons.Filled.AddPhotoAlternate, "选择图片") {
+                                showMoreMenu = false
+                                pickImage.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                            MoreMenuItem(Icons.Filled.RawOn, "导入 RAW") {
+                                showMoreMenu = false
+                                pickRaw.launch(arrayOf("*/*"))
+                            }
+                            MoreMenuItem(Icons.Filled.Style, "导入 LUT") {
+                                showMoreMenu = false
+                                pickLut.launch(arrayOf("*/*"))
+                            }
+                            MoreMenuItem(Icons.Filled.PhotoLibrary, "批量导出", enabled = !state.batchRunning) {
+                                showMoreMenu = false
+                                showBatchDialog = true
+                            }
+                            MoreMenuItem(Icons.Filled.AutoAwesome, "AI 批量修图", enabled = !state.aiBatchRunning) {
+                                showMoreMenu = false
+                                showAiBatchDialog = true
+                            }
+                            MoreMenuItem(Icons.Filled.RawOn, "批量 RAW", enabled = !state.batchRunning) {
+                                showMoreMenu = false
                                 batchOverride = null
                                 pickBatchRaw.launch(arrayOf("*/*"))
-                            },
-                            enabled = !state.batchRunning,
-                            contentPadding = actionPadding
-                        ) { Text("批量 RAW") }
-
-                        OutlinedButton(
-                            onClick = { showCompareDialog = true },
-                            enabled = state.processed != null && !state.isExporting,
-                            contentPadding = actionPadding
-                        ) { Text("对比拼图") }
-
-                        OutlinedButton(
-                            onClick = viewModel::toggleHistogram,
-                            contentPadding = actionPadding
-                        ) { Text(if (state.showHistogram) "直方图 开" else "直方图 关") }
+                            }
+                            MoreMenuItem(Icons.Filled.AccountTree, "工作流 / 工程 / 规则") {
+                                showMoreMenu = false
+                                showWorkflowDialog = true
+                            }
+                            MoreMenuItem(Icons.Filled.Compare, "对比拼图", enabled = state.processed != null && !state.isExporting) {
+                                showMoreMenu = false
+                                showCompareDialog = true
+                            }
+                            MoreMenuItem(Icons.Filled.BarChart, if (state.showHistogram) "直方图：开" else "直方图：关") {
+                                showMoreMenu = false
+                                viewModel.toggleHistogram()
+                            }
+                        }
                     }
                 }
             }
 
             if (state.isLoading || state.isExporting || state.aiLoading) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                )
             }
             if (state.batchRunning) {
                 Row(
@@ -456,10 +506,11 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                             onSelect = { compareMode = it },
                             modifier = Modifier.weight(1f)
                         )
-                        FilterChip(
-                            selected = state.eyedropperActive,
-                            onClick = viewModel::toggleEyedropper,
-                            label = { Text("吸管") }
+                        InfoPill(
+                            icon = Icons.Filled.Colorize,
+                            text = "吸管",
+                            active = state.eyedropperActive,
+                            onClick = viewModel::toggleEyedropper
                         )
                     }
                     val tapHint: String? = when {
@@ -487,52 +538,48 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                     if (state.scopeMode != ScopeMode.OFF) {
                         ScopeView(bitmap = processed, mode = state.scopeMode)
                     }
-                    state.rawInfo?.let { info ->
-                        Text(
-                            text = info.summary,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    ExifSummary(state.exif, onClick = { showExifDialog = true })
+                    // 信息胶囊行：RAW / EXIF / 调整概览 / AI 状态，替代原来的整段文字提示
                     val editSummary = com.example.lutdemo.core.params.EditSummary.of(state.params)
-                    Text(
-                        text = if (editSummary.isEmpty) "调整概览 · 尚未改动（原图）"
-                        else "调整概览 · 已改 ${editSummary.changedCount} 项（点击查看）",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = if (editSummary.isEmpty) MaterialTheme.colorScheme.onSurfaceVariant
-                        else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .clickable { showSummaryDialog = true }
-                            .semantics { contentDescription = "查看当前调整概览" }
-                    )
-                    state.aiSummary?.let { summary ->
-                        Text(
-                            text = "AI：$summary",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        state.rawInfo?.let { info ->
+                            InfoPill(icon = Icons.Filled.RawOn, text = info.summary, active = true)
+                        }
+                        InfoPill(
+                            icon = Icons.Filled.CameraAlt,
+                            text = exifBrief(state.exif),
+                            onClick = { showExifDialog = true }
                         )
+                        InfoPill(
+                            icon = Icons.Filled.Tune,
+                            text = if (editSummary.isEmpty) "未改动 · 原图" else "已改 ${editSummary.changedCount} 项",
+                            active = !editSummary.isEmpty,
+                            onClick = { showSummaryDialog = true }
+                        )
+                        state.aiSummary?.let { summary ->
+                            InfoPill(icon = Icons.Filled.AutoAwesome, text = summary, active = true)
+                        }
                     }
-                    Text(
-                        text = "长按预览看原图；分屏模式拖动分割线；「吸管」校准白平衡；「修复 / 局部」可点画面取点；点 EXIF 行看完整参数",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
 
-            // 工具分页与编辑面板只在加载图片后展开；空态用快速上手卡片，避免页面过长
+            // 工具分页与编辑面板只在加载图片后展开；空态用能力网格，避免页面过长
             if (original != null) {
-                // 工具分页：每页只显示一个面板，避免页面过长
-                ChipSelector(
-                    options = EditorTool.entries.map { it to it.label },
-                    selected = tool,
-                    onSelect = viewModel::setTool
-                )
+                // 工具分页：图标 + 短标签，每页只显示一个面板
+                ToolTabBar(selected = tool, onSelect = viewModel::setTool)
 
-                when (tool) {
+                // 面板切换：淡入 + 横向轻滑，替代生硬跳变
+                AnimatedContent(
+                    targetState = tool,
+                    transitionSpec = {
+                        (fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 10 }) togetherWith
+                            (fadeOut(tween(160)) + slideOutHorizontally(tween(200)) { -it / 10 })
+                    },
+                    label = "toolPanel"
+                ) { t ->
+                when (t) {
                     EditorTool.PRESETS -> PresetsSection(
                         state = state,
                         viewModel = viewModel,
@@ -591,8 +638,9 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
 
                     EditorTool.AI -> AiSection(state, viewModel)
                 }
+                }
             } else {
-                QuickStartCard()
+                HomeCapabilities()
             }
 
             Spacer(Modifier.height(24.dp))
@@ -603,9 +651,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
         ExportDialog(
             title = "导出图片",
             confirmLabel = "导出",
-            note = "未做任何编辑且格式一致、未改尺寸时，直接无损复制原文件（不重新压缩）；" +
-                "有编辑时按原图分辨率渲染（或按所选长边缩小），仅内存不足时兜底降采样。" +
-                "JPG 优先用 4:4:4 色度编码；要完全无损请选 PNG 或 16bit TIFF。",
+            note = "未编辑且格式一致时直接无损复制原文件；有编辑按全分辨率渲染。完全无损请选 PNG / TIFF。",
             initial = ExportSettings(),
             onDismiss = { showExportDialog = false },
             onConfirm = { settings ->
@@ -619,8 +665,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
         ExportDialog(
             title = "批量导出",
             confirmLabel = "选择图片",
-            note = "下一步会打开系统相册多选图片；选中的每张图都会套用当前的调色 / LUT / 水印 / 几何参数，" +
-                "并各自保留自己的 EXIF。处理过程中可在页面顶部取消。要批量处理 RAW 请用主界面的「批量 RAW」。",
+            note = "每张图套用当前调色 / LUT / 水印 / 几何参数，各自保留 EXIF；顶部可随时取消。批量 RAW 请用「更多 → 批量 RAW」。",
             initial = batchSettings,
             onDismiss = { showBatchDialog = false },
             onConfirm = { settings ->
@@ -663,9 +708,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
         ExportDialog(
             title = "AI 批量 · 导出设置",
             confirmLabel = if (aiBatchRawMode) "选择 RAW 文件" else "选择图片",
-            note = "每张图会先单独跑一次 AI 分析，再按它自己的方案全尺寸出图（不是共用一套参数）。" +
-                "云端只上传 1024px 压缩预览，原图与 RAW 数据不上传；没配服务或断网时自动用离线顾问。" +
-                "命名模板里的 {seq} 会按导出顺序编号，多套候选会自动加方案名后缀。",
+            note = "每张图单独 AI 分析、按自己的方案全尺寸出图；只传 1024px 预览，原图 / RAW 不上传，失败自动离线。{seq} 按顺序编号。",
             initial = aiBatchSettings,
             onDismiss = { showAiBatchExportDialog = false },
             onConfirm = { settings ->
@@ -935,124 +978,172 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
     }
 }
 
-/** 空态快速上手：只讲流程，不铺开编辑面板（加载图片后各面板自动出现） */
+/** 首页能力网格：图标卡片替代「1. 2. 3.」文字段落，两列布局、错峰入场 */
 @Composable
-private fun QuickStartCard() {
-    SectionCard(title = "快速上手") {
-        Text(
-            text = "1. 选择图片（JPG / PNG / WebP），或用上方「导入 RAW」打开 ARW / DNG 等原始格式",
-            style = MaterialTheme.typography.bodySmall
-        )
-        Text(
-            text = "2. 一键套用风格配方，或交给 AI 修图；光效 / 曲线 / 颜色等面板可逐项微调",
-            style = MaterialTheme.typography.bodySmall
-        )
-        Text(
-            text = "3. 导出近无损 JPG / PNG / 16bit TIFF，也可批量导出或 AI 批量修图",
-            style = MaterialTheme.typography.bodySmall
-        )
-        Text(
-            text = "加载图片后，预设 / 光效 / 曲线 / 颜色 / 混色 / 分级 / 局部 / 细节 / 效果 / 胶片 / 画框 / 裁剪 / 修复 / LUT / 水印 / AI 全部面板会在下方展开。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+private fun HomeCapabilities() {
+    val items = listOf(
+        Triple(Icons.Filled.Style, "LUT 风格", "40+ 真实胶片色彩"),
+        Triple(Icons.Filled.ShowChart, "曲线 · 混色", "专业级影调控制"),
+        Triple(Icons.Filled.Brush, "局部蒙版", "径向 · 线性 · 笔刷"),
+        Triple(Icons.Filled.AutoAwesome, "AI 修图", "国内大模型一键接入"),
+        Triple(Icons.Filled.RawOn, "RAW 无损", "索尼 ARW 全系支持"),
+        Triple(Icons.Filled.PhotoLibrary, "批量导出", "前台服务 · 自动化"),
+        Triple(Icons.Filled.FileDownload, "近无损导出", "JPG 4:4:4 · 16bit TIFF"),
+        Triple(Icons.Filled.Camera, "胶片 · 画框", "颗粒 · 暗角 · 边框")
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        items.chunked(2).forEachIndexed { rowIdx, row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEachIndexed { colIdx, (icon, title, sub) ->
+                    StaggeredIn(index = 2 + rowIdx * 2 + colIdx, modifier = Modifier.weight(1f)) {
+                        CapabilityCard(icon = icon, title = title, sub = sub, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
     }
 }
 
-/** 首页空态：金边导入大卡 + RAW / LUT 次入口（设计稿首页结构，一屏讲清流程） */
+/** 首页空态：金边导入大卡 + RAW / LUT 次入口 + 能力网格，全部图标化、错峰入场 */
 @Composable
 private fun HomeEmpty(onPickImage: () -> Unit, onPickRaw: () -> Unit, onPickLut: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onPickImage)
-            .semantics { contentDescription = "选择图片开始修图" },
-        shape = RoundedCornerShape(22.dp),
-        color = cs.surface,
-        border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.22f))
-    ) {
-        Row(
+    StaggeredIn(index = 0) {
+        val interactionSource = remember { MutableInteractionSource() }
+        Surface(
             modifier = Modifier
-                .background(Brush.linearGradient(listOf(cs.surfaceVariant, cs.surface)))
-                .padding(horizontal = 20.dp, vertical = 24.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                .fillMaxWidth()
+                .pressScale(interactionSource)
+                .clip(RoundedCornerShape(22.dp))
+                .clickable(interactionSource = interactionSource, indication = null, onClick = onPickImage)
+                .semantics { contentDescription = "选择图片开始修图" },
+            shape = RoundedCornerShape(22.dp),
+            color = cs.surface,
+            border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.22f))
         ) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(cs.primary.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
+                    .background(Brush.linearGradient(listOf(cs.surfaceVariant, cs.surface)))
+                    .padding(horizontal = 20.dp, vertical = 24.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Text("＋", color = cs.primary, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "导入照片，开始修图",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(cs.primary.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.AddPhotoAlternate,
+                        contentDescription = null,
+                        tint = cs.primary,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "导入照片，开始修图",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "JPG · PNG · WebP · RAW · 16bit 近无损",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    Icons.Filled.ChevronRight,
+                    contentDescription = null,
+                    tint = cs.primary,
+                    modifier = Modifier.size(22.dp)
                 )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "JPG · PNG · WebP · RAW（ARW / DNG / CR3…）\n16bit 解码 · 机内白平衡 · 近无损导出",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant
-                )
             }
-            Text("→", color = cs.primary, fontSize = 18.sp)
         }
     }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        HomeQuickCard("导入 RAW", "索尼 ARW 全系无损", Modifier.weight(1f), onPickRaw)
-        HomeQuickCard("导入 LUT", ".cube · 内置 40+ 风格", Modifier.weight(1f), onPickLut)
+    StaggeredIn(index = 1) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            HomeQuickCard(Icons.Filled.RawOn, "导入 RAW", "索尼 ARW 全系无损", Modifier.weight(1f), onPickRaw)
+            HomeQuickCard(Icons.Filled.Style, "导入 LUT", ".cube · 内置 40+ 风格", Modifier.weight(1f), onPickLut)
+        }
     }
 }
 
-/** 首页次入口小卡 */
+/** 首页次入口小卡：图标 + 标题 + 一行说明，按压弹性缩放 */
 @Composable
-private fun HomeQuickCard(title: String, sub: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun HomeQuickCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    sub: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     val cs = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         modifier = modifier
+            .pressScale(interactionSource)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
         shape = RoundedCornerShape(16.dp),
         color = cs.surface,
         border = BorderStroke(1.dp, cs.outlineVariant)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = cs.primary)
-            Spacer(Modifier.height(3.dp))
-            Text(sub, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
+            Column {
+                Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    sub,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
 
-/** 预览下方的一行 EXIF 摘要（点击查看完整参数） */
+/** 「更多」菜单项：图标 + 短标签 */
 @Composable
-private fun ExifSummary(exif: ExifInfo?, onClick: () -> Unit) {
+private fun MoreMenuItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    DropdownMenuItem(
+        text = { Text(text) },
+        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
+        enabled = enabled,
+        onClick = onClick
+    )
+}
+
+/** EXIF 一行摘要（供信息胶囊显示） */
+private fun exifBrief(exif: ExifInfo?): String {
     val parts = listOfNotNull(
         exif?.model,
-        exif?.lens,
         exif?.apertureText,
         exif?.shutterText,
         exif?.isoText,
-        exif?.focalText,
-        exif?.dateTimeText
+        exif?.focalText
     )
-    val text = if (parts.isEmpty()) "查看 EXIF 信息" else parts.joinToString("  ·  ")
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.clickable(onClick = onClick)
-    )
+    return if (parts.isEmpty()) "EXIF 信息" else parts.joinToString(" · ")
 }
 
 /** 完整 EXIF / RAW 信息弹窗 */
@@ -1125,7 +1216,11 @@ private fun ExifDetailDialog(
 private fun trimDecimal(v: Double): String =
     if (v == v.roundToInt().toDouble()) v.roundToInt().toString() else String.format(java.util.Locale.US, "%.1f", v)
 
-/** 导出 / 批量导出共用的选项对话框：格式、JPG 质量、长边、命名模板、子目录、EXIF / GPS / 4:4:4 */
+/**
+ * 导出 / 批量导出共用的选项底部弹层（ModalBottomSheet）：
+ * 格式 pills、JPG 质量、长边、命名模板、子目录、EXIF / GPS / 4:4:4，金色确认按钮。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ExportDialog(
     title: String,
@@ -1146,129 +1241,144 @@ private fun ExportDialog(
 
     val isJpeg = format == ImageExporter.Format.JPEG
     val isTiff = format == ImageExporter.Format.TIFF
+    val cs = MaterialTheme.colorScheme
 
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .height(430.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                ChipSelector(
-                    options = listOf(
-                        ImageExporter.Format.JPEG to "JPG",
-                        ImageExporter.Format.PNG to "PNG（无损 8bit）",
-                        ImageExporter.Format.TIFF to "TIFF（无损 16bit）"
-                    ),
-                    selected = format,
-                    onSelect = { format = it }
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = cs.background,
+        contentColor = cs.onSurface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            ChipSelector(
+                options = listOf(
+                    ImageExporter.Format.JPEG to "JPG",
+                    ImageExporter.Format.PNG to "PNG 无损",
+                    ImageExporter.Format.TIFF to "TIFF 16bit"
+                ),
+                selected = format,
+                onSelect = { format = it }
+            )
+            if (isJpeg) {
+                AdjustSlider(
+                    label = "JPG 质量",
+                    value = quality,
+                    valueRange = 0f..100f,
+                    valueText = quality.roundToInt().toString(),
+                    onChange = { quality = it }
                 )
-                if (isJpeg) {
-                    AdjustSlider(
-                        label = "JPG 质量",
-                        value = quality,
-                        valueRange = 0f..100f,
-                        valueText = quality.roundToInt().toString(),
-                        onChange = { quality = it }
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = jpeg444, onCheckedChange = { jpeg444 = it })
+                    Text(
+                        text = "4:4:4 色度（不降采样，画质更好）",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(start = 8.dp)
                     )
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Switch(checked = jpeg444, onCheckedChange = { jpeg444 = it })
-                        Text(
-                            text = "4:4:4 色度（不降采样，画质更好）",
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(start = 8.dp)
+                }
+            }
+            ChipSelector(
+                options = listOf(
+                    0 to "原尺寸",
+                    4096 to "长边 4096",
+                    2048 to "长边 2048",
+                    1080 to "长边 1080"
+                ),
+                selected = longEdge,
+                onSelect = { longEdge = it }
+            )
+            OutlinedTextField(
+                value = pattern,
+                onValueChange = { pattern = it },
+                label = { Text("文件命名模板") },
+                supportingText = {
+                    Text("{name} {date} {time} {model} {lens} {width} {height} {iso} {seq}", style = MaterialTheme.typography.labelSmall)
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = subFolder,
+                onValueChange = { subFolder = it },
+                label = { Text("相册子目录（Pictures/…）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Switch(
+                    checked = keepExif,
+                    onCheckedChange = { keepExif = it },
+                    enabled = isJpeg
+                )
+                Text(
+                    text = if (isTiff) "TIFF 已内嵌基础拍摄参数" else "保留原始 EXIF",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Switch(
+                    checked = keepGps,
+                    onCheckedChange = { keepGps = it },
+                    enabled = isJpeg && keepExif
+                )
+                Text(
+                    text = "保留 GPS（默认剥离，保护隐私）",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+            Text(
+                text = note,
+                style = MaterialTheme.typography.labelSmall,
+                color = cs.onSurfaceVariant
+            )
+            Text(
+                text = "保存位置：相册 Pictures/" + subFolder.ifBlank { "LUTDemo" },
+                style = MaterialTheme.typography.labelSmall,
+                color = cs.onSurfaceVariant
+            )
+            Button(
+                onClick = {
+                    onConfirm(
+                        ExportSettings(
+                            format = format,
+                            quality = quality.roundToInt(),
+                            keepExif = keepExif,
+                            keepGps = keepGps && keepExif && isJpeg,
+                            longEdge = longEdge,
+                            fileNamePattern = pattern,
+                            subFolder = subFolder,
+                            jpeg444 = jpeg444
                         )
-                    }
-                }
-                // 长边尺寸
-                ChipSelector(
-                    options = listOf(
-                        0 to "原尺寸",
-                        4096 to "长边 4096",
-                        2048 to "长边 2048",
-                        1080 to "长边 1080"
-                    ),
-                    selected = longEdge,
-                    onSelect = { longEdge = it }
-                )
-                OutlinedTextField(
-                    value = pattern,
-                    onValueChange = { pattern = it },
-                    label = { Text("文件命名模板") },
-                    supportingText = {
-                        Text("{name} {date} {time} {model} {lens} {width} {height} {iso} {seq}", style = MaterialTheme.typography.labelSmall)
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = subFolder,
-                    onValueChange = { subFolder = it },
-                    label = { Text("相册子目录（Pictures/…）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Switch(
-                        checked = keepExif,
-                        onCheckedChange = { keepExif = it },
-                        enabled = isJpeg
                     )
-                    Text(
-                        text = if (isTiff) "TIFF 已内嵌基础拍摄参数（无法写完整 EXIF）" else "保留原始 EXIF",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(start = 8.dp)
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Switch(
-                        checked = keepGps,
-                        onCheckedChange = { keepGps = it },
-                        enabled = isJpeg && keepExif
-                    )
-                    Text(
-                        text = "保留 GPS 位置信息（默认剥离，保护隐私）",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(start = 8.dp)
-                    )
-                }
-                Text(
-                    text = note,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "保存位置：相册 Pictures/" + subFolder.ifBlank { "LUTDemo" },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(99.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = cs.primary,
+                    contentColor = cs.onPrimary
+                ),
+                contentPadding = PaddingValues(vertical = 13.dp)
+            ) {
+                Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(confirmLabel, fontWeight = FontWeight.SemiBold)
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                onConfirm(
-                    ExportSettings(
-                        format = format,
-                        quality = quality.roundToInt(),
-                        keepExif = keepExif,
-                        keepGps = keepGps && keepExif && isJpeg,
-                        longEdge = longEdge,
-                        fileNamePattern = pattern,
-                        subFolder = subFolder,
-                        jpeg444 = jpeg444
-                    )
-                )
-            }) {
-                Text(confirmLabel)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+            Spacer(Modifier.height(10.dp))
         }
-    )
+    }
 }
 
 /**
@@ -1312,7 +1422,7 @@ private fun AiBatchDialog(
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
-                    text = "每张图会单独分析、单独生成一套参数，再各自全尺寸导出；不是把同一套参数套到所有图上。",
+                    text = "每张图单独分析、单独出参数，再各自全尺寸导出。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1395,8 +1505,7 @@ private fun AiBatchDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "下一步设置导出格式与命名；处理中顶部会显示进度、模型与离线次数，可随时取消。" +
-                        "云端服务没配好或请求失败时自动降级为离线顾问，不会中断整批。",
+                    text = "下一步设置格式与命名；顶部显示进度可随时取消，云端失败自动降级离线。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

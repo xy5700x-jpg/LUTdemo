@@ -15,8 +15,8 @@ android {
         applicationId = "com.example.lutdemo"
         minSdk = 29          // Android 10
         targetSdk = 34
-        versionCode = 13
-        versionName = "3.3"
+        versionCode = 14
+        versionName = "3.4"
 
         ndk {
             // 覆盖真机主流 ABI；LibRaw 解码库按 ABI 分别打包
@@ -82,6 +82,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
+    // 图标库：工具分页 / 操作按钮 / 首页能力网格全部图标化（替代纯文字）
+    implementation("androidx.compose.material:material-icons-extended")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 

@@ -215,6 +215,7 @@ fun NumericInputDialog(
 /**
  * 单行单选标签组（横向可滚动）：全圆 pill，选中 = 琥珀金软底 + 金字 + 金描边。
  * 自定义绘制以贴合设计稿，不走 M3 FilterChip 默认配色。
+ * 选中态颜色平滑过渡 + 按压弹性缩放。
  */
 @Composable
 fun <T> ChipSelector(
@@ -232,23 +233,42 @@ fun <T> ChipSelector(
     ) {
         options.forEach { (value, label) ->
             val isOn = value == selected
+            val bg by androidx.compose.animation.animateColorAsState(
+                if (isOn) cs.primary.copy(alpha = 0.14f) else cs.surface,
+                androidx.compose.animation.core.tween(220), label = "chipBg"
+            )
+            val borderColor by androidx.compose.animation.animateColorAsState(
+                if (isOn) cs.primary.copy(alpha = 0.45f) else cs.outlineVariant,
+                androidx.compose.animation.core.tween(220), label = "chipBorder"
+            )
+            val fg by androidx.compose.animation.animateColorAsState(
+                if (isOn) cs.primary else cs.onSurfaceVariant,
+                androidx.compose.animation.core.tween(220), label = "chipFg"
+            )
+            val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
             Box(
                 modifier = Modifier
+                    .pressScale(interactionSource)
                     .clip(RoundedCornerShape(99.dp))
-                    .background(if (isOn) cs.primary.copy(alpha = 0.14f) else cs.surface)
+                    .background(bg)
                     .border(
                         width = 1.dp,
-                        color = if (isOn) cs.primary.copy(alpha = 0.45f) else cs.outlineVariant,
+                        color = borderColor,
                         shape = RoundedCornerShape(99.dp)
                     )
-                    .selectable(selected = isOn, onClick = { onSelect(value) })
+                    .selectable(
+                        selected = isOn,
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = { onSelect(value) }
+                    )
                     .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = if (isOn) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isOn) cs.primary else cs.onSurfaceVariant
+                    color = fg
                 )
             }
         }

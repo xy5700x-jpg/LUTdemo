@@ -166,7 +166,7 @@ fun AiSection(state: EditorUiState, viewModel: EditorViewModel) {
                 valueText = "${(state.aiStrength * 100).toInt()}%"
             )
             Text(
-                text = "从套用前的参数线性混合到 AI 方案；0% 等于撤销 AI 效果，可随时再用顶部「撤销」。",
+                text = "0% 等于撤销 AI 效果；也可用顶部「撤销」。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -204,13 +204,8 @@ fun AiSection(state: EditorUiState, viewModel: EditorViewModel) {
 
     SectionCard(title = "工作方式") {
         Text(
-            text = "AI 只回参数 JSON，不生成像素、不替换图片：成片仍由本机全分辨率浮点管线完成，" +
-                "因此 JPEG / RAW / 16bit 导出的近无损链路完全不变。" +
-                "云端模式只上传长边 1024px 的压缩预览（原图与 RAW 数据不上传）；" +
-                "支持智谱 / 通义 / Kimi / 硅基流动 / 豆包 / DeepSeek 一键接入与本地 Ollama，" +
-                "纯文本模型自动改为只发统计摘要、不传图。" +
-                "未配 Key 或云端失败时自动降级为完全离线的本地统计顾问。" +
-                "方案走统一撤销栈，可一键撤销、可调强度、可存历史重放。",
+            text = "AI 只回参数、不生成像素，成片仍走本机近无损管线。只传 1024px 预览，原图 / RAW 不上传；" +
+                "未配 Key 或失败自动离线兜底。方案可撤销、可调强度、可重放。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
