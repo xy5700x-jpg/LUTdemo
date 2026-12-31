@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LUT Demo</string>
+    <string name="workflow">Workflow</string>
+    <string name="workflow_title">Workflow &amp; Pro Tools</string>
+    <string name="export_project">Export project</string>
+    <string name="import_project">Import project</string>
+    <string name="ai_batch">AI batch</string>
+    <string name="batch_export">Batch export</string>
+    <string name="cancel">Cancel</string>
+    <string name="done">Done</string>
+    <string name="scope_off">Off</string>
+    <string name="scope_waveform">Waveform</string>
+    <string name="scope_vectorscope">Vectorscope</string>
+    <string name="scope_zebra">Clipping zebra</string>
+    <string name="notification_channel">Batch export</string>
+</resources>

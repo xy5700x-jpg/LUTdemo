@@ -12,10 +12,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.lutdemo.core.params.LocalMask
+import com.example.lutdemo.core.params.MaskCombine
+import com.example.lutdemo.core.params.MaskRange
 import com.example.lutdemo.core.params.MaskType
+import com.example.lutdemo.core.params.RangeKind
 import com.example.lutdemo.ui.EditorUiState
 import com.example.lutdemo.ui.EditorViewModel
 import com.example.lutdemo.ui.components.AdjustSlider
+import com.example.lutdemo.ui.components.ChipSelector
 import com.example.lutdemo.ui.components.SectionCard
 import kotlin.math.roundToInt
 
@@ -36,8 +40,19 @@ fun LocalSection(state: EditorUiState, viewModel: EditorViewModel) {
                 ) { Text(type.label) }
             }
         }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = { viewModel.addRangeMask(RangeKind.COLOR) },
+                modifier = Modifier.weight(1f)
+            ) { Text("颜色范围") }
+            OutlinedButton(
+                onClick = { viewModel.addRangeMask(RangeKind.LUMA) },
+                modifier = Modifier.weight(1f)
+            ) { Text("亮度范围") }
+        }
         Text(
             text = "局部蒙版只影响选中区域：线性渐变适合压暗天空 / 提亮前景，径向适合给主体补光，" +
+                "画笔可以点按叠加笔触；颜色 / 亮度范围按像素属性自动选取，蒙版之间还支持叠加 / 减去 / 相交。" +
                 "画笔可以点按叠加笔触；全部参数可序列化进预设，预览与导出完全一致。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -212,6 +227,84 @@ private fun MaskEditor(mask: LocalMask, state: EditorUiState, viewModel: EditorV
         valueText = "${(mask.density * 100).roundToInt()}%",
         onChange = { v -> viewModel.updateMask(id) { it.copy(density = v / 100f) } }
     )
+
+    // 布尔组合：叠加 / 减去 / 相交（减去与相交只修饰前面蒙版，不自带调整）
+    ChipSelector(
+        options = MaskCombine.entries.map { it to it.label },
+        selected = mask.combine,
+        onSelect = { mode -> viewModel.updateMask(id) { it.copy(combine = mode) } }
+    )
+    if (mask.combine != MaskCombine.ADD) {
+        Text(
+            text = "「${mask.combine.label}」会修饰前面所有蒙版的生效区域；建议放在需要挖洞 / 限定范围的蒙版之后。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    // 范围蒙版编辑器：颜色 / 亮度 / 智能分割
+    val range = mask.range
+    if (range != null) {
+        Text("范围选取：${range.kind.label}", style = MaterialTheme.typography.titleSmall)
+        when (range.kind) {
+            RangeKind.COLOR -> {
+                AdjustSlider(
+                    label = "目标色相",
+                    value = range.hue,
+                    valueRange = 0f..360f,
+                    valueText = "${range.hue.roundToInt()}°",
+                    onChange = { v -> viewModel.updateMask(id) { it.copy(range = range.copy(hue = v)) } }
+                )
+                AdjustSlider(
+                    label = "色相容差",
+                    value = range.hueTolerance,
+                    valueRange = 5f..120f,
+                    valueText = "${range.hueTolerance.roundToInt()}°",
+                    onChange = { v -> viewModel.updateMask(id) { it.copy(range = range.copy(hueTolerance = v)) } }
+                )
+                AdjustSlider(
+                    label = "最低饱和度",
+                    value = range.minSaturation * 100f,
+                    valueRange = 0f..80f,
+                    valueText = "${(range.minSaturation * 100).roundToInt()}%",
+                    onChange = { v -> viewModel.updateMask(id) { it.copy(range = range.copy(minSaturation = v / 100f)) } }
+                )
+            }
+            RangeKind.LUMA -> Unit
+            RangeKind.SEGMENT -> {
+                Text(
+                    text = "智能分割：${range.segment.label}（端侧生成，可在「工作流」里重新生成）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        if (range.kind != RangeKind.SEGMENT) {
+            AdjustSlider(
+                label = "亮度下限",
+                value = range.lumaMin * 100f,
+                valueRange = 0f..100f,
+                valueText = "${(range.lumaMin * 100).roundToInt()}%",
+                onChange = { v -> viewModel.updateMask(id) { it.copy(range = range.copy(lumaMin = v / 100f)) } }
+            )
+            AdjustSlider(
+                label = "亮度上限",
+                value = range.lumaMax * 100f,
+                valueRange = 0f..100f,
+                valueText = "${(range.lumaMax * 100).roundToInt()}%",
+                onChange = { v -> viewModel.updateMask(id) { it.copy(range = range.copy(lumaMax = v / 100f)) } }
+            )
+        }
+        TextButton(onClick = { viewModel.updateMask(id) { it.copy(range = null) } }) {
+            Text("切回几何蒙版")
+        }
+    } else {
+        OutlinedButton(onClick = {
+            viewModel.updateMask(id) {
+                it.copy(range = MaskRange(kind = RangeKind.COLOR))
+            }
+        }) { Text("改用颜色范围选取") }
+    }
 
     // 取点开关（画笔 / 径向 / 线性都可在画面上点选）
     val tapLabel = when (mask.type) {

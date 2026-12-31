@@ -150,6 +150,10 @@ data class LocalMask(
     val eraseStamps: List<BrushStamp> = emptyList(),
     /** 蒙版密度 0f..1f：整体权重缩放（1 为满效） */
     val density: Float = 1f,
+    /** 与前面蒙版的布尔组合方式（默认叠加，保持旧行为） */
+    val combine: MaskCombine = MaskCombine.ADD,
+    /** 非空时改为按颜色 / 亮度 / 端侧分割结果选取区域，几何参数不参与 */
+    val range: MaskRange? = null,
     val adjustments: LocalAdjustments = LocalAdjustments()
 ) {
     /** 区域是否足以产生效果（画笔至少要有一个笔触） */

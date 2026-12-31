@@ -4,6 +4,9 @@ import com.example.lutdemo.core.params.Adjustments
 import com.example.lutdemo.core.params.EditParams
 import com.example.lutdemo.core.params.LocalAdjustments
 import com.example.lutdemo.core.params.LocalMask
+import com.example.lutdemo.core.params.MaskCombine
+import com.example.lutdemo.core.params.RangeMath
+import com.example.lutdemo.core.segment.SegmentStore
 import kotlin.math.max
 import kotlin.math.min
 
@@ -23,14 +26,15 @@ object LocalMaskApplier {
         val mask: LocalMask,
         internal val luts: ToneLutBuilder.ChannelLuts?,
         internal val saturation: Float,
-        internal val vibrance: Float
+        internal val vibrance: Float,
+        internal val segment: SegmentStore.Grayscale? = null
     )
 
     class Prepared internal constructor(val masks: List<PreparedMask>)
 
     /** 过滤出真正生效的蒙版并预处理查找表；没有则返回 null */
     fun prepare(masks: List<LocalMask>): Prepared? {
-        val list = masks.filter { it.isEffective }.map { mask ->
+        val list = masks.filter { usable(it) }.map { mask ->
             val adj = mask.adjustments
             val luts = if (adj.isToneNeutral) {
                 null
@@ -50,11 +54,20 @@ object LocalMaskApplier {
                 mask = mask,
                 luts = luts,
                 saturation = adj.saturation.coerceIn(-100f, 100f),
-                vibrance = adj.vibrance.coerceIn(-100f, 100f)
+                vibrance = adj.vibrance.coerceIn(-100f, 100f),
+                segment = loadSegment(mask)
             )
         }
         return if (list.isEmpty()) null else Prepared(list)
     }
+
+    /** 布尔修饰蒙版（减去 / 相交）不需要自带局部参数也要参与计算 */
+    private fun usable(mask: LocalMask): Boolean =
+        mask.enabled && mask.hasArea &&
+            (!mask.adjustments.isNeutral || mask.combine != MaskCombine.ADD)
+
+    private fun loadSegment(mask: LocalMask): SegmentStore.Grayscale? =
+        mask.range?.takeIf { it.isValid }?.segmentPath?.let { SegmentStore.load(it) }
 
     /**
      * 对一段像素就地应用所有蒙版。
@@ -74,6 +87,8 @@ object LocalMaskApplier {
         if (width <= 0 || rows <= 0 || fullHeight <= 0) return
         val total = count.coerceIn(0, min(pixels.size, width * rows))
         if (total <= 0) return
+        val hasModifiers = prepared.masks.any { it.mask.combine != MaskCombine.ADD }
+        val accumulated = if (hasModifiers) FloatArray(total) { 1f } else null
 
         for (pm in prepared.masks) {
             val hasTone = pm.luts != null
@@ -87,7 +102,17 @@ object LocalMaskApplier {
                 for (x in 0 until width) {
                     val index = rowStart + x
                     if (index >= total) break
-                    val w = MaskMath.weight(mask, x, y, width, fullHeight)
+                    val own = MaskMath.weightWithColor(
+                        mask, x, y, width, fullHeight, pixels[index],
+                        SegmentStore.sample(pm.segment, x, y, width, fullHeight)
+                    )
+                    if (mask.combine != MaskCombine.ADD) {
+                        if (accumulated != null) {
+                            accumulated[index] = RangeMath.combine(accumulated[index], own, mask.combine)
+                        }
+                        continue
+                    }
+                    val w = own * (accumulated?.get(index) ?: 1f)
                     if (w <= 0.001f) continue
                     val color = pixels[index]
                     var r = ((color shr 16) and 0xFF).toFloat()
@@ -143,14 +168,15 @@ object LocalMaskApplier {
         val mask: LocalMask,
         internal val tone: ToneLutBuilder.FloatChannelLuts?,
         internal val saturation: Float,
-        internal val vibrance: Float
+        internal val vibrance: Float,
+        internal val segment: SegmentStore.Grayscale? = null
     )
 
     class FloatPrepared internal constructor(val masks: List<FloatPreparedMask>)
 
     /** 预处理浮点蒙版；没有生效蒙版时返回 null */
     fun prepareFloat(masks: List<LocalMask>): FloatPrepared? {
-        val list = masks.filter { it.isEffective }.map { mask ->
+        val list = masks.filter { usable(it) }.map { mask ->
             val adj = mask.adjustments
             val tone = if (adj.isToneNeutral) {
                 null
@@ -170,7 +196,8 @@ object LocalMaskApplier {
                 mask = mask,
                 tone = tone,
                 saturation = adj.saturation.coerceIn(-100f, 100f),
-                vibrance = adj.vibrance.coerceIn(-100f, 100f)
+                vibrance = adj.vibrance.coerceIn(-100f, 100f),
+                segment = loadSegment(mask)
             )
         }
         return if (list.isEmpty()) null else FloatPrepared(list)
@@ -193,6 +220,8 @@ object LocalMaskApplier {
         if (width <= 0 || rows <= 0 || fullHeight <= 0) return
         val total = count.coerceIn(0, min(width * rows, min(rs.size, min(gs.size, bs.size))))
         if (total <= 0) return
+        val hasModifiers = prepared.masks.any { it.mask.combine != MaskCombine.ADD }
+        val accumulated = if (hasModifiers) FloatArray(total) { 1f } else null
 
         for (pm in prepared.masks) {
             val hasTone = pm.tone != null
@@ -206,7 +235,20 @@ object LocalMaskApplier {
                 for (x in 0 until width) {
                     val index = rowStart + x
                     if (index >= total) break
-                    val w = MaskMath.weight(mask, x, y, width, fullHeight)
+                    val color = ((rs[index].coerceIn(0f, 1f) * 255f).toInt() shl 16) or
+                        ((gs[index].coerceIn(0f, 1f) * 255f).toInt() shl 8) or
+                        (bs[index].coerceIn(0f, 1f) * 255f).toInt()
+                    val own = MaskMath.weightWithColor(
+                        mask, x, y, width, fullHeight, color,
+                        SegmentStore.sample(pm.segment, x, y, width, fullHeight)
+                    )
+                    if (mask.combine != MaskCombine.ADD) {
+                        if (accumulated != null) {
+                            accumulated[index] = RangeMath.combine(accumulated[index], own, mask.combine)
+                        }
+                        continue
+                    }
+                    val w = own * (accumulated?.get(index) ?: 1f)
                     if (w <= 0.001f) continue
                     var r = rs[index]
                     var g = gs[index]

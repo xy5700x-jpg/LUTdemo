@@ -46,11 +46,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.lutdemo.R
 import com.example.lutdemo.core.ExifInfo
 import com.example.lutdemo.core.export.CompareExporter
 import com.example.lutdemo.core.export.ExportSettings
@@ -61,12 +63,14 @@ import com.example.lutdemo.ui.components.AdjustSlider
 import com.example.lutdemo.ui.components.ChipSelector
 import com.example.lutdemo.ui.components.CompareMode
 import com.example.lutdemo.ui.components.CompareView
+import com.example.lutdemo.ui.components.ScopeView
 import com.example.lutdemo.core.ai.AiBatchOptions
 import com.example.lutdemo.core.ai.AiBatchPlanner
 import com.example.lutdemo.core.ai.AiConfig
 import com.example.lutdemo.core.ai.AiPrompt
 import com.example.lutdemo.core.ai.AiProvider
 import com.example.lutdemo.core.ai.AiTask
+import com.example.lutdemo.core.adjust.ScopeMode
 import com.example.lutdemo.ui.sections.AiSection
 import com.example.lutdemo.ui.sections.ColorSection
 import com.example.lutdemo.ui.sections.CurveSection
@@ -134,6 +138,20 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
     var aiBatchRawMode by remember { mutableStateOf(false) }
     var showAiBatchDialog by remember { mutableStateOf(false) }
     var showAiBatchExportDialog by remember { mutableStateOf(false) }
+    var showWorkflowDialog by remember { mutableStateOf(false) }
+    // 工程文件与规则文件的导入 / 导出
+    val createProjectDoc = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> uri?.let(viewModel::exportProject) }
+    val pickProjectImport = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let(viewModel::importProject) }
+    val createRulesDoc = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> uri?.let(viewModel::exportRules) }
+    val pickRulesImport = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let(viewModel::importRules) }
     val pickAiBatch = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris ->
@@ -301,6 +319,11 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 ) { Text(if (state.aiBatchRunning) "AI 批量…" else "AI 批量") }
 
                 OutlinedButton(
+                    onClick = { showWorkflowDialog = true },
+                    contentPadding = actionPadding
+                ) { Text("工作流") }
+
+                OutlinedButton(
                     onClick = {
                         batchOverride = null
                         batchSettings = batchSettings
@@ -398,12 +421,15 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                         original = original,
                         processed = processed,
                         mode = compareMode,
-                        modifier = Modifier.height(320.dp),
+                        modifier = Modifier.height(dimensionResource(R.dimen.preview_height)),
                         showHistogram = state.showHistogram,
                         histogram = state.histogram,
                         tapHint = tapHint,
                         onTap = onCanvasTap
                     )
+                    if (state.scopeMode != ScopeMode.OFF) {
+                        ScopeView(bitmap = processed, mode = state.scopeMode)
+                    }
                     state.rawInfo?.let { info ->
                         Text(
                             text = info.summary,
@@ -530,6 +556,18 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                 )
             }
+        )
+    }
+
+    if (showWorkflowDialog) {
+        WorkflowDialog(
+            state = state,
+            viewModel = viewModel,
+            onExportProject = { createProjectDoc.launch("lutdemo-project.json") },
+            onImportProject = { pickProjectImport.launch(arrayOf("application/json", "*/*")) },
+            onExportRules = { createRulesDoc.launch("lutdemo-rules.json") },
+            onImportRules = { pickRulesImport.launch(arrayOf("application/json", "*/*")) },
+            onDismiss = { showWorkflowDialog = false }
         )
     }
 

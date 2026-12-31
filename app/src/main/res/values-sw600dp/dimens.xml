@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 平板 / 折叠屏展开：更高的预览区，充分利用宽屏 -->
+    <dimen name="preview_height">420dp</dimen>
+</resources>

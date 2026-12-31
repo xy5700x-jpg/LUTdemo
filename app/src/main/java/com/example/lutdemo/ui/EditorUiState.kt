@@ -7,6 +7,9 @@ import com.example.lutdemo.core.ai.AiBatchOptions
 import com.example.lutdemo.core.ai.AiConfig
 import com.example.lutdemo.core.ai.AiHistoryEntry
 import com.example.lutdemo.core.ai.AiTask
+import com.example.lutdemo.core.adjust.ScopeMode
+import com.example.lutdemo.core.automation.EditRule
+import com.example.lutdemo.core.edit.EditStep
 import com.example.lutdemo.core.ai.AiVariant
 import com.example.lutdemo.core.image.HistogramData
 import com.example.lutdemo.core.lut.BuiltInLuts
@@ -136,6 +139,19 @@ data class EditorUiState(
     val aiBatchOffline: Int = 0,
     val aiBatchCurrent: String = "",
     val aiBatchModel: String = "",
+    /** 非破坏性编辑步骤链（可跳步、可导出工程） */
+    val editSteps: List<EditStep> = emptyList(),
+    val editCursor: Int = -1,
+    /** 规则化自动化 */
+    val rules: List<EditRule> = emptyList(),
+    val rulesEnabled: Boolean = false,
+    /** 专业监视工具 / GPU 与色彩管理选项 */
+    val scopeMode: ScopeMode = ScopeMode.OFF,
+    val gpuEnabled: Boolean = false,
+    val wideGamut: Boolean = false,
+    val softProof: Boolean = false,
+    val copyright: String = "",
+    val segmentStatus: String = "",
     val crashLog: String? = null,
     /** 一次性提示消息（Snackbar），消费后置空 */
     val message: String? = null

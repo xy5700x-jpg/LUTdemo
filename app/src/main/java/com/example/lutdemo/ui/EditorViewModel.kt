@@ -28,10 +28,20 @@ import com.example.lutdemo.core.ai.AiImageEncoder
 import com.example.lutdemo.core.ai.AiProvider
 import com.example.lutdemo.core.ai.AiRequest
 import com.example.lutdemo.core.ai.AiResult
+import com.example.lutdemo.core.ai.SceneEnhancer
 import com.example.lutdemo.core.ai.AiTask
 import com.example.lutdemo.core.ai.AiVariant
+import com.example.lutdemo.core.adjust.ScopeMode
+import com.example.lutdemo.core.automation.EditRule
+import com.example.lutdemo.core.automation.EditRules
+import com.example.lutdemo.core.edit.EditHistory
+import com.example.lutdemo.core.edit.EditStep
 import com.example.lutdemo.core.export.CompareExporter
 import com.example.lutdemo.core.export.ExportSettings
+import com.example.lutdemo.core.export.BatchKind
+import com.example.lutdemo.core.export.BatchRequest
+import com.example.lutdemo.core.export.BatchRunner
+import com.example.lutdemo.core.export.ExportService
 import com.example.lutdemo.core.export.ImageExporter
 import com.example.lutdemo.core.image.Histogram
 import com.example.lutdemo.core.image.HistogramData
@@ -59,6 +69,11 @@ import com.example.lutdemo.core.params.HslBand
 import com.example.lutdemo.core.params.HslColor
 import com.example.lutdemo.core.params.IDENTITY_CURVE_POINTS
 import com.example.lutdemo.core.params.LayerMode
+import com.example.lutdemo.core.params.LocalAdjustments
+import com.example.lutdemo.core.params.MaskCombine
+import com.example.lutdemo.core.params.MaskRange
+import com.example.lutdemo.core.params.RangeKind
+import com.example.lutdemo.core.params.SegmentClass
 import com.example.lutdemo.core.params.LensCorrection
 import com.example.lutdemo.core.params.OverlayConfig
 import com.example.lutdemo.core.params.PresetPrefs
@@ -70,6 +85,8 @@ import com.example.lutdemo.core.params.XmpPreset
 import com.example.lutdemo.core.params.Recipe
 import com.example.lutdemo.core.params.Recipes
 import com.example.lutdemo.core.params.ToneCurve
+import com.example.lutdemo.core.segment.OnDeviceSegmenter
+import com.example.lutdemo.core.segment.TfliteSegmenter
 import com.example.lutdemo.core.watermark.WatermarkConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -182,6 +199,37 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     saveDraft(uri, params)
                 }
         }
+        // 前台服务进度 → 页面状态栏（与通知栏读同一份数据）
+        viewModelScope.launch {
+            BatchRunner.progress.collect { p ->
+                _state.update {
+                    it.copy(
+                        batchRunning = p.running && p.kind == BatchKind.PLAIN,
+                        aiBatchRunning = p.running && p.kind == BatchKind.AI,
+                        batchTotal = p.total,
+                        batchDone = p.done,
+                        batchFailed = p.failed,
+                        aiBatchTotal = p.total,
+                        aiBatchDone = p.done,
+                        aiBatchFailed = p.failed,
+                        aiBatchExported = p.exported,
+                        aiBatchOffline = p.offline,
+                        aiBatchCurrent = p.current,
+                        aiBatchModel = p.model,
+                        isExporting = p.running
+                    )
+                }
+                if (p.message != null) {
+                    postMessage(p.message)
+                    BatchRunner.consumeMessage()
+                }
+            }
+        }
+        // 自动化规则（本机 JSON，首次给两条可用示例）
+        viewModelScope.launch(Dispatchers.IO) {
+            val rules = com.example.lutdemo.core.automation.EditRulesStore.load(getApplication())
+            _state.update { it.copy(rules = rules) }
+        }
         // 上次崩溃日志（有的话弹窗展示）
         val app = getApplication<Application>()
         _state.update { it.copy(crashLog = CrashReporter.last(app)) }
@@ -252,6 +300,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 lastHistoryAt = now
             }
             redoStack.clear()
+            recordStep(newParams, coalesce)
         }
         _state.update {
             it.copy(
@@ -1104,6 +1153,221 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(aiStrength = t) }
     }
 
+    // ---------------------------------------------------------------- 工作流：步骤历史 / 工程 / 规则 / 分割
+
+    private var pendingStepLabel = "调整"
+
+    /** 给下一步打标签（配方 / AI / 智能蒙版等入口调用） */
+    fun markStep(label: String) { pendingStepLabel = label }
+
+    private fun recordStep(params: EditParams, coalesce: Boolean) {
+        val label = pendingStepLabel
+        pendingStepLabel = "调整"
+        _state.update { state ->
+            if (coalesce && state.editSteps.isNotEmpty()) {
+                val steps = state.editSteps.toMutableList()
+                val i = state.editCursor.coerceIn(0, steps.size - 1)
+                steps[i] = steps[i].copy(params = params)
+                state.copy(editSteps = steps)
+            } else {
+                val (steps, cursor) = EditHistory.record(
+                    state.editSteps, state.editCursor,
+                    EditStep(label, params, System.currentTimeMillis())
+                )
+                state.copy(editSteps = steps, editCursor = cursor)
+            }
+        }
+    }
+
+    /** 跳到任意编辑步骤（不删除后续步骤，可随时前进回来） */
+    fun jumpToStep(index: Int) {
+        val state = _state.value
+        val step = EditHistory.current(state.editSteps, index) ?: return
+        val cursor = EditHistory.jump(state.editSteps, index)
+        setParams(step.params, recordHistory = false)
+        _state.update { it.copy(editCursor = cursor) }
+        postMessage("已回到步骤「${step.label}」")
+    }
+
+    /** 导出可重放工程（.json） */
+    fun exportProject(uri: Uri) {
+        val state = _state.value
+        val text = EditHistory.encode(
+            EditHistory.projectOf(
+                state.editSteps, state.editCursor,
+                state.imageUri?.toString().orEmpty(), sourceName
+            )
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                getApplication<Application>().contentResolver.openOutputStream(uri)?.use {
+                    it.write(text.toByteArray(Charsets.UTF_8))
+                } ?: error("无法写入文件")
+            }
+            withContext(kotlinx.coroutines.Dispatchers.Main) {
+                postMessage(if (result.isSuccess) "工程已导出（${state.editSteps.size} 个步骤）" else "工程导出失败：${result.exceptionOrNull()?.message}")
+            }
+        }
+    }
+
+    /** 导入工程：恢复完整步骤链与当前参数（原图请自行重新选择） */
+    fun importProject(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val text = runCatching {
+                getApplication<Application>().contentResolver.openInputStream(uri)?.use {
+                    it.readBytes().toString(Charsets.UTF_8)
+                } ?: error("无法读取文件")
+            }.getOrElse {
+                postMessage("工程导入失败：${it.message}")
+                return@launch
+            }
+            val project = EditHistory.decode(text).getOrElse {
+                postMessage("工程文件损坏：${it.message}")
+                return@launch
+            }
+            withContext(kotlinx.coroutines.Dispatchers.Main) {
+                _state.update {
+                    it.copy(editSteps = project.steps, editCursor = project.cursor)
+                }
+                EditHistory.current(project.steps, project.cursor)?.let {
+                    setParams(it.params, recordHistory = false)
+                }
+                postMessage("工程已导入：${project.steps.size} 个步骤${if (project.sourceName.isNotBlank()) "（原图 ${project.sourceName}）" else ""}")
+            }
+        }
+    }
+
+    fun setRulesEnabled(value: Boolean) {
+        _state.update { it.copy(rulesEnabled = value) }
+    }
+
+    fun addRule(rule: EditRule) {
+        val rules = _state.value.rules + rule
+        _state.update { it.copy(rules = rules) }
+        persistRules(rules)
+    }
+
+    fun toggleRule(id: Long) {
+        val rules = _state.value.rules.map { if (it.id == id) it.copy(enabled = !it.enabled) else it }
+        _state.update { it.copy(rules = rules) }
+        persistRules(rules)
+    }
+
+    fun deleteRule(id: Long) {
+        val rules = _state.value.rules.filter { it.id != id }
+        _state.update { it.copy(rules = rules) }
+        persistRules(rules)
+    }
+
+    fun importRules(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val text = runCatching {
+                getApplication<Application>().contentResolver.openInputStream(uri)?.use {
+                    it.readBytes().toString(Charsets.UTF_8)
+                }
+            }.getOrNull()
+            val rules = text?.let { EditRules.decode(it) }.orEmpty()
+            withContext(kotlinx.coroutines.Dispatchers.Main) {
+                _state.update { it.copy(rules = rules) }
+                persistRules(rules)
+                postMessage("已导入 ${rules.size} 条规则")
+            }
+        }
+    }
+
+    fun exportRules(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val text = EditRules.encode(_state.value.rules)
+            runCatching {
+                getApplication<Application>().contentResolver.openOutputStream(uri)?.use {
+                    it.write(text.toByteArray(Charsets.UTF_8))
+                }
+            }
+            postMessage("规则已导出")
+        }
+    }
+
+    private fun persistRules(rules: List<EditRule>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.lutdemo.core.automation.EditRulesStore.save(getApplication(), rules)
+        }
+    }
+
+    fun setScopeMode(mode: ScopeMode) { _state.update { it.copy(scopeMode = mode) } }
+    fun setGpuEnabled(value: Boolean) { _state.update { it.copy(gpuEnabled = value) } }
+    fun setWideGamut(value: Boolean) { _state.update { it.copy(wideGamut = value) } }
+    fun setSoftProof(value: Boolean) { _state.update { it.copy(softProof = value) } }
+    fun setCopyright(text: String) { _state.update { it.copy(copyright = text.take(200)) } }
+
+    /** 一键智能蒙版：端侧模型 / 启发式生成权重 PNG，再挂到范围蒙版管线上 */
+    fun createSegmentMask(target: SegmentClass) {
+        val source = previewSource
+        if (source == null) {
+            postMessage("请先选择一张图片")
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(segmentStatus = "端侧分割中…") }
+            val outcome = withContext(Dispatchers.IO) {
+                val engine = TfliteSegmenter(getApplication())
+                try {
+                    OnDeviceSegmenter.generate(getApplication(), source, target, engine)
+                } finally { engine.close() }
+            }
+            val path = if (target == SegmentClass.BACKGROUND) {
+                OnDeviceSegmenter.invert(outcome.path, getApplication())
+            } else outcome.path
+            val adjustments = when (target) {
+                SegmentClass.PERSON -> LocalAdjustments(exposure = 12f, temperature = 3f)
+                SegmentClass.SKY -> LocalAdjustments(exposure = -8f, saturation = 12f)
+                SegmentClass.FOREGROUND -> LocalAdjustments(exposure = 8f)
+                SegmentClass.BACKGROUND -> LocalAdjustments(exposure = -8f, saturation = -6f)
+            }
+            markStep("智能蒙版·${target.label}")
+            val mask = LocalMask(
+                id = nextMaskId++,
+                type = MaskType.LINEAR,
+                name = "AI ${target.label}",
+                range = MaskRange(
+                    kind = RangeKind.SEGMENT,
+                    segment = target,
+                    segmentPath = path
+                ),
+                adjustments = adjustments
+            )
+            setParams(_state.value.params.copy(localMasks = _state.value.params.localMasks + mask))
+            _state.update {
+                it.copy(
+                    segmentStatus = "${target.label}蒙版已生成 · ${outcome.method} · 置信度 ${(outcome.confidence * 100).toInt()}%"
+                )
+            }
+            postMessage("已添加「AI ${target.label}」蒙版，可在「局部」里调参数 / 密度 / 组合方式")
+        }
+    }
+
+    /** 端侧场景增强：按画面统计给 2~3 套分区方案，自动应用第一套（可撤销、可调 AI 强度） */
+    fun enhanceScene() {
+        val source = previewSource ?: run { postMessage("请先选择一张图片"); return }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                SceneEnhancer.suggest(AiImageEncoder.stats(source))
+            }
+            _state.update {
+                it.copy(
+                    aiTask = AiTask.STYLES,
+                    aiVariants = result.variants,
+                    aiCritique = result.critique,
+                    aiModel = "on-device",
+                    aiOffline = true,
+                    aiSummary = "端侧场景增强：${result.variants.size} 套方案"
+                )
+            }
+            markStep("场景增强")
+            applyAiVariant(result.variants.first(), notify = false)
+            postMessage("端侧场景增强：${result.variants.first().name}（可撤销 / 可调强度）")
+        }
+    }
+
     // ---------------------------------------------------------------- 局部蒙版
 
     /** 新增一个局部蒙版并选中它 */
@@ -1122,6 +1386,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val current = _state.value.params
         setParams(current.copy(localMasks = current.localMasks + mask))
         _state.update { it.copy(selectedMaskId = mask.id, maskTapActive = false) }
+    }
+
+    /** 添加颜色 / 亮度范围蒙版：按像素属性选取区域，几何参数不参与 */
+    fun addRangeMask(kind: RangeKind) {
+        val current = _state.value.params
+        val name = if (kind == RangeKind.COLOR) "颜色范围" else "亮度范围"
+        val mask = LocalMask(
+            id = nextMaskId++,
+            type = MaskType.LINEAR,
+            name = "$name ${current.localMasks.size + 1}",
+            range = MaskRange(kind = kind, hue = 210f, hueTolerance = 45f),
+            adjustments = LocalAdjustments(exposure = 18f, saturation = 8f)
+        )
+        setParams(current.copy(localMasks = current.localMasks + mask))
+        _state.update { it.copy(selectedMaskId = mask.id, maskTapActive = false) }
+        postMessage("已添加「${mask.name}」：用色相 / 亮度滑杆选取区域")
     }
 
     /** 更新指定蒙版 */
@@ -1534,6 +1814,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     // ---------------------------------------------------------------- 导出
 
     /** 导出当前图片到系统相册（带完整导出选项：格式 / 尺寸 / 命名 / 目录 / EXIF / GPS） */
+    /** 把工作流面板里的广色域 / 版权开关合进导出设置 */
+    private fun withColorSettings(settings: ExportSettings): ExportSettings {
+        val state = _state.value
+        val wide = state.wideGamut && !state.softProof
+        return settings.copy(
+            embedIcc = settings.embedIcc || wide,
+            colorSpace = if (wide && settings.colorSpace == "sRGB") "Display P3" else settings.colorSpace,
+            copyright = settings.copyright.ifBlank { state.copyright }
+        )
+    }
+
     fun export(settings: ExportSettings) {
         val uri = sourceUri
         if (uri == null) {
@@ -1545,7 +1836,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _state.update { it.copy(isExporting = true) }
             runCatching {
-                manager.export(uri, params, exifInfo, settings.format, settings.quality, settings.keepExif, settings)
+                val s = withColorSettings(settings)
+                manager.export(uri, params, exifInfo, s.format, s.quality, s.keepExif, s)
             }
                 .onSuccess { result ->
                     val note = buildString {
@@ -1563,12 +1855,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /**
-     * 批量导出：把当前参数依次套到多张图片上（支持相册多选，也支持「批量 RAW」用 SAF 多选）。
-     *
-     * 每张图独立读取 EXIF（保证 EXIF 水印与「保留 EXIF」逐张正确），
-     * 进度写到 state 里供 UI 显示，可随时取消（当前这张处理完即停）。
-     */
+    /** 提交批量导出到前台服务：离开页面 / Activity 被销毁后仍继续，进度见通知栏与页面状态栏 */
     fun exportBatch(
         uris: List<Uri>,
         settings: ExportSettings,
@@ -1578,70 +1865,28 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             postMessage("没有选择图片")
             return
         }
-        batchJob?.cancel()
-        val params = paramsOverride ?: _state.value.params
-        val application = getApplication<Application>()
-        batchJob = viewModelScope.launch {
-            _state.update {
-                it.copy(
-                    batchRunning = true,
-                    isExporting = true,
-                    batchTotal = uris.size,
-                    batchDone = 0,
-                    batchFailed = 0
-                )
-            }
-            var success = 0
-            var failed = 0
-            try {
-                uris.forEachIndexed { index, uri ->
-                    ensureActive()
-                    val imageExif = runCatching {
-                        withContext(Dispatchers.IO) { com.example.lutdemo.core.ExifReader.read(application, uri) }
-                    }.getOrNull()
-                    val result = runCatching {
-                        manager.export(
-                            uri, params, imageExif, settings.format, settings.quality,
-                            settings.keepExif, settings, seq = index + 1
-                        )
-                    }
-                    if (result.isSuccess) success++ else failed++
-                    _state.update { it.copy(batchDone = success + failed, batchFailed = failed) }
-                }
-                postMessage(
-                    "批量导出完成：成功 $success 张" + if (failed > 0) "，失败 $failed 张" else ""
-                )
-            } catch (e: CancellationException) {
-                postMessage("已取消批量导出（已完成 $success 张）")
-                throw e
-            } finally {
-                _state.update {
-                    it.copy(
-                        batchRunning = false,
-                        isExporting = false,
-                        batchTotal = 0,
-                        batchDone = 0,
-                        batchFailed = 0
-                    )
-                }
-            }
-        }
+        ExportService.start(
+            getApplication(),
+            BatchRequest(
+                kind = BatchKind.PLAIN,
+                uris = uris,
+                settings = withColorSettings(settings),
+                params = paramsOverride ?: _state.value.params,
+                rules = _state.value.rules,
+                rulesEnabled = _state.value.rulesEnabled,
+                lutPaths = builtInLuts.associate { it.preset.id to it.path }
+            )
+        )
     }
 
-    /** 保存批量 AI 修图的选项（下次打开对话框时回填） */
+    /** 保存批量 AI 修图选项（下次打开对话框回填） */
     fun setAiBatchOptions(options: AiBatchOptions) {
         _state.update { it.copy(aiBatchOptions = options) }
     }
 
     /**
-     * 批量 AI 修图：选中的每一张图都**单独**分析、单独出一套参数、单独全尺寸导出。
-     *
-     * 与 [exportBatch] 的区别：后者把同一套参数套到所有图上；这里每张图的内容
-     * 都会先交给模型（或离线统计顾问）判断，再叠加到统一基线上。
-     *
-     * - 预览图只用于分析，长边 1440（RAW 走 LibRaw 原生解码），云端只收到 1024px 压缩预览；
-     * - 成片仍由 [ImageProcessManager.export] 用全分辨率浮点管线生成，近无损 / 16bit TIFF 链路不变；
-     * - 单张失败不打断整批，进度 / 模型 / 离线次数实时更新，随时可取消。
+     * 批量 AI 修图：每张图独立分析、独立参数、独立导出，执行体在前台服务里。
+     * 云端只收 1024px 压缩预览；失败 / 未配置自动降级离线顾问。
      */
     fun exportBatchAi(
         uris: List<Uri>,
@@ -1652,165 +1897,29 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             postMessage("没有选择图片")
             return
         }
-        batchJob?.cancel()
         setAiBatchOptions(options)
-        val application = getApplication<Application>()
-        val config = _state.value.aiConfig
-        val base = AiBatchPlanner.baseParams(options, _state.value.params)
-        val lutChoices = AiEngine.lutChoices(
-            builtInLuts.map { it.preset.id to "${it.preset.name}：${it.preset.subtitle}" }
+        ExportService.start(
+            getApplication(),
+            BatchRequest(
+                kind = BatchKind.AI,
+                uris = uris,
+                settings = withColorSettings(settings),
+                params = _state.value.params,
+                aiOptions = options,
+                aiConfig = _state.value.aiConfig,
+                lutChoices = AiEngine.lutChoices(
+                    builtInLuts.map { it.preset.id to "${it.preset.name}：${it.preset.subtitle}" }
+                ),
+                rules = _state.value.rules,
+                rulesEnabled = _state.value.rulesEnabled,
+                lutPaths = builtInLuts.associate { it.preset.id to it.path }
+            )
         )
-        val useCloud = AiBatchPlanner.needsCloud(config, options)
-        // 批量产生的蒙版只存在于每张导出参数里，用独立 id 段，不影响当前编辑栈
-        var maskId = 1_000_000L
-
-        batchJob = viewModelScope.launch {
-            _state.update {
-                it.copy(
-                    aiBatchRunning = true,
-                    isExporting = true,
-                    aiBatchTotal = uris.size,
-                    aiBatchDone = 0,
-                    aiBatchFailed = 0,
-                    aiBatchExported = 0,
-                    aiBatchOffline = 0,
-                    aiBatchCurrent = "第 1/${uris.size} 张",
-                    aiBatchModel = if (useCloud) config.model else "离线顾问"
-                )
-            }
-            var done = 0
-            var failed = 0
-            var exported = 0
-            var offlineCount = 0
-            var cloudCount = 0
-            var lastModel = if (useCloud) config.model else "离线顾问"
-            val errors = ArrayList<String>()
-            try {
-                uris.forEachIndexed { index, uri ->
-                    ensureActive()
-                    _state.update { it.copy(aiBatchCurrent = "第 ${index + 1}/${uris.size} 张") }
-                    val cacheKey = AiBatchPlanner.cacheKey(
-                        uri.toString(), options, config, base.hashCode()
-                    )
-                    try {
-                        // 一张图的完整链路：加载预览 → 分析 → 参数落地 → 逐方案全尺寸导出
-                        val step = withContext(Dispatchers.IO) {
-                            val loaded = manager.loadForEditing(uri)
-                            try {
-                                val stats = AiImageEncoder.stats(loaded.bitmap)
-                                val cached = aiCachedResult?.takeIf {
-                                    aiCacheKey == cacheKey &&
-                                        SystemClock.elapsedRealtime() - aiCacheAt < 60_000L
-                                }
-                                val ai = cached ?: if (useCloud) {
-                                    runCatching {
-                                        val preview = AiImageEncoder.encodePreview(loaded.bitmap)
-                                        AiEngine.analyze(
-                                            AiBatchPlanner.requestFor(options, config, lutChoices),
-                                            preview
-                                        )
-                                    }.getOrElse { e ->
-                                        AiEngine.fallback(stats, AiBatchPlanner.readableError(e))
-                                    }
-                                } else {
-                                    AiEngine.fallback(stats, AiBatchPlanner.offlineReason(config, options))
-                                }
-                                val variants = AiBatchPlanner.variantsOf(ai, options)
-                                if (variants.isEmpty()) throw IOException("AI 未给出可用方案")
-                                var files = 0
-                                variants.forEachIndexed { vi, variant ->
-                                    ensureActive()
-                                    val path = builtInLuts.firstOrNull {
-                                        it.preset.id == variant.lutId
-                                    }?.path
-                                    val outcome = AiBatchPlanner.paramsFor(
-                                        variant, base, path, maskId, options
-                                    )
-                                    maskId = outcome.nextMaskId
-                                    val perFile = AiBatchPlanner.settingsFor(
-                                        settings, variant, options, variants.size
-                                    )
-                                    manager.export(
-                                        uri, outcome.params, loaded.exif,
-                                        perFile.format, perFile.quality, perFile.keepExif,
-                                        perFile, seq = AiBatchPlanner.seqOf(index, vi, variants.size)
-                                    )
-                                    files++
-                                }
-                                Triple(ai, files, cacheKey)
-                            } finally {
-                                if (!loaded.bitmap.isRecycled) loaded.bitmap.recycle()
-                            }
-                        }
-                        val (ai, files, key) = step
-                        if (ai.offline) offlineCount++ else cloudCount++
-                        lastModel = if (ai.offline) "离线顾问" else ai.model
-                        if (cachedResult(key) == null && !ai.offline) {
-                            aiCacheKey = key
-                            aiCachedResult = ai
-                            aiCacheAt = SystemClock.elapsedRealtime()
-                        }
-                        exported += files
-                        done++
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        failed++
-                        if (errors.size < 3) {
-                            errors += "第 ${index + 1} 张：${AiBatchPlanner.readableError(e)}"
-                        }
-                    }
-                    _state.update {
-                        it.copy(
-                            aiBatchDone = done + failed,
-                            aiBatchFailed = failed,
-                            aiBatchExported = exported,
-                            aiBatchOffline = offlineCount,
-                            aiBatchModel = lastModel
-                        )
-                    }
-                }
-                postMessage(
-                    AiBatchReport(
-                        total = uris.size, done = done, failed = failed, exported = exported,
-                        cloud = cloudCount, offline = offlineCount, errors = errors
-                    ).message()
-                )
-            } catch (e: CancellationException) {
-                postMessage(
-                    AiBatchReport(
-                        total = uris.size, done = done, failed = failed, exported = exported,
-                        cloud = cloudCount, offline = offlineCount, errors = errors
-                    ).message(cancelled = true)
-                )
-                throw e
-            } finally {
-                _state.update {
-                    it.copy(
-                        aiBatchRunning = false,
-                        isExporting = false,
-                        aiBatchTotal = 0,
-                        aiBatchDone = 0,
-                        aiBatchFailed = 0,
-                        aiBatchExported = 0,
-                        aiBatchOffline = 0,
-                        aiBatchCurrent = ""
-                    )
-                }
-            }
-        }
     }
 
-    /** 读取短期缓存（封装字段访问，便于批量链路复用） */
-    private fun cachedResult(key: String): AiResult? =
-        aiCachedResult?.takeIf {
-            aiCacheKey == key && SystemClock.elapsedRealtime() - aiCacheAt < 60_000L
-        }
-
-    /** 取消批量导出（当前这张处理完后停止） */
+    /** 取消当前批量任务（当前张处理完即停） */
     fun cancelBatch() {
-        batchJob?.cancel()
-        batchJob = null
+        BatchRunner.cancel()
     }
 
     // ---------------------------------------------------------------- 对比拼图 / 导出 LUT / XMP / 最近编辑
@@ -1896,7 +2005,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private suspend fun renderPreview(params: EditParams) {
         val source = previewSource ?: return
         val base = withContext(Dispatchers.Default) { ensureBase(source, params.geometry, params.healSpots) }
-        val rendered = runCatching { manager.renderPreview(base, params, exif) }.getOrNull()
+        val rendered = runCatching {
+            manager.renderPreview(base, params, exif, gpu = _state.value.gpuEnabled)
+        }.getOrNull()
             ?: return
         currentCoroutineContext().ensureActive()
         val histogram = runCatching {

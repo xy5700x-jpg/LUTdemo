@@ -22,7 +22,13 @@ data class ExportSettings(
     val longEdge: Int = 0,
     val fileNamePattern: String = "LUT_{date}_{time}",
     val subFolder: String = "LUTDemo",
-    val jpeg444: Boolean = true
+    val jpeg444: Boolean = true,
+    /** JPEG 是否嵌入 ICC profile（APP2 段，不重新压缩像素） */
+    val embedIcc: Boolean = false,
+    /** 色彩空间说明：sRGB / Display P3 */
+    val colorSpace: String = "sRGB",
+    /** 版权 / 作者（写入 XMP-IPTC 的 dc:rights / dc:creator） */
+    val copyright: String = ""
 )
 
 /**

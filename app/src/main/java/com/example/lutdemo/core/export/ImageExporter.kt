@@ -79,6 +79,20 @@ object ImageExporter {
         )
         try {
             val encoder = encodeToFile(bitmap, format, quality, cacheFile, settings?.jpeg444 ?: true)
+            // 色彩管理 / 版权元数据：只在已编码的 JPEG 字节流上插 APP1/APP2 段，不重新压缩像素
+            if (format == Format.JPEG) {
+                val icc = settings?.embedIcc == true
+                val rights = settings?.copyright.orEmpty()
+                if (icc || rights.isNotBlank()) {
+                    val space = if (settings?.colorSpace == "Display P3") {
+                        ColorManagement.Space.DISPLAY_P3
+                    } else ColorManagement.Space.SRGB
+                    val decorated = ColorManagement.decorate(
+                        cacheFile.readBytes(), space, icc, rights, rights
+                    )
+                    cacheFile.writeBytes(decorated)
+                }
+            }
             // 仅 JPEG 支持通过 ExifInterface 写 EXIF（PNG / TIFF 不处理）
             if (keepExif && format == Format.JPEG) {
                 runCatching {

@@ -3,6 +3,7 @@ package com.example.lutdemo.core.adjust
 import com.example.lutdemo.core.params.BrushStamp
 import com.example.lutdemo.core.params.LocalMask
 import com.example.lutdemo.core.params.MaskType
+import com.example.lutdemo.core.params.RangeMath
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -18,8 +19,39 @@ import kotlin.math.sqrt
  */
 object MaskMath {
 
-    /** 计算蒙版在像素 (x, y) 处的权重 0f..1f */
-    fun weight(mask: LocalMask, x: Int, y: Int, width: Int, height: Int): Float {
+    /** 计算蒙版在像素 (x, y) 处的权重 0f..1f（无颜色输入时的兼容入口） */
+    fun weight(mask: LocalMask, x: Int, y: Int, width: Int, height: Int): Float =
+        weightWithColor(mask, x, y, width, height, 0, 0f)
+
+    /**
+     * 计算权重，额外接收像素颜色与端侧分割灰度，用于范围蒙版。
+     *
+     * @param color 0xAARRGGBB；范围蒙版按 r/g/b 判定
+     * @param segmentWeight 分割灰度 0..1（SegmentStore 采样后传入）
+     */
+    fun weightWithColor(
+        mask: LocalMask,
+        x: Int,
+        y: Int,
+        width: Int,
+        height: Int,
+        color: Int,
+        segmentWeight: Float = 0f
+    ): Float {
+        if (width <= 0 || height <= 0) return 0f
+        val range = mask.range
+        if (range != null && range.isValid) {
+            val r = ((color shr 16) and 0xFF) / 255f
+            val g = ((color shr 8) and 0xFF) / 255f
+            val b = (color and 0xFF) / 255f
+            return (RangeMath.weight(range, r, g, b, segmentWeight) *
+                mask.density.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        }
+        return geometricWeight(mask, x, y, width, height)
+    }
+
+    /** 几何 / 画笔蒙版的原始权重（范围蒙版不存在时走这里，行为与旧版一致） */
+    private fun geometricWeight(mask: LocalMask, x: Int, y: Int, width: Int, height: Int): Float {
         if (width <= 0 || height <= 0) return 0f
         val u = (x + 0.5f) / width
         val v = (y + 0.5f) / height

@@ -18,6 +18,7 @@ import com.example.lutdemo.core.export.CompareExporter
 import com.example.lutdemo.core.export.ExportSettings
 import com.example.lutdemo.core.export.ImageExporter
 import com.example.lutdemo.core.export.Tiff16Writer
+import com.example.lutdemo.core.gpu.GpuColorProcessor
 import com.example.lutdemo.core.lut.BuiltInLuts
 import com.example.lutdemo.core.lut.CubeExporter
 import com.example.lutdemo.core.lut.CubeLut
@@ -250,8 +251,13 @@ class ImageProcessManager(private val context: Context) {
     suspend fun renderPreview(
         source: Bitmap,
         params: EditParams,
-        exif: ExifInfo?
+        exif: ExifInfo?,
+        gpu: Boolean = false
     ): Bitmap = withContext(Dispatchers.Default) {
+        // GPU 快速路径：只覆盖基础全局项，任何失败都回退到原有 CPU 浮点管线
+        if (gpu && GpuColorProcessor.isBasic(params)) {
+            GpuColorProcessor.process(source, params.adjustments)?.let { return@withContext it }
+        }
         val work = source.copy(Bitmap.Config.ARGB_8888, true)
             ?: throw IOException("无法复制位图")
         val result = processInPlace(work, params, exif)

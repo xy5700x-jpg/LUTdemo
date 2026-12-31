@@ -1,4 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LUT Demo</string>
+    <!-- 工作流 / 无障碍标签（中英双语） -->
+    <string name="workflow">工作流</string>
+    <string name="workflow_title">工作流与专业工具</string>
+    <string name="export_project">导出工程</string>
+    <string name="import_project">导入工程</string>
+    <string name="ai_batch">AI 批量</string>
+    <string name="batch_export">批量导出</string>
+    <string name="cancel">取消</string>
+    <string name="done">完成</string>
+    <string name="scope_off">关闭</string>
+    <string name="scope_waveform">波形图</string>
+    <string name="scope_vectorscope">矢量示波器</string>
+    <string name="scope_zebra">过曝斑马纹</string>
+    <string name="notification_channel">批量导出</string>
 </resources>

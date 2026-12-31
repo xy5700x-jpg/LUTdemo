@@ -15,8 +15,8 @@ android {
         applicationId = "com.example.lutdemo"
         minSdk = 29          // Android 10
         targetSdk = 34
-        versionCode = 9
-        versionName = "2.7"
+        versionCode = 10
+        versionName = "3.0"
 
         ndk {
             // 覆盖真机主流 ABI；LibRaw 解码库按 ABI 分别打包
@@ -74,6 +74,8 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     // 预设/参数序列化
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    // 端侧语义分割（一键人物/背景蒙版，NNAPI 加速，模型随 APK 内置，不联网）
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
 
     implementation(platform("androidx.compose:compose-bom:2024.09.03"))
     implementation("androidx.compose.ui:ui")

@@ -9,6 +9,10 @@
 
     <!-- 仅用于调用 Gemini 免费接口做 AI 修图；不传任何其它数据 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 批量导出前台服务与进度通知 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".LutDemoApp"
@@ -29,6 +33,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".core.export.ExportService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 
 </manifest>
