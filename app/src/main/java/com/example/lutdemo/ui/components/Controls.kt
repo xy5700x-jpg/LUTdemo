@@ -19,8 +19,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -34,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
@@ -45,7 +44,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * 带标题的分组卡片，用来分隔「LUT / 调色 / 水印」等区块。
+ * 带标题的分组卡片：实色卡底 + 细描边 + 18dp 圆角（设计稿卡片体系）。
  */
 @Composable
 fun SectionCard(
@@ -55,12 +54,13 @@ fun SectionCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Text(
                 text = title,
@@ -135,7 +135,18 @@ fun AdjustSlider(
                 )
             }
         }
-        Slider(value = value, onValueChange = onChange, valueRange = valueRange)
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = valueRange,
+            colors = androidx.compose.material3.SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                activeTickColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                inactiveTickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
+            )
+        )
     }
 
     if (showInput) {
@@ -201,8 +212,10 @@ fun NumericInputDialog(
     )
 }
 
-/** 单行单选标签组（横向可滚动），用于枚举型选项 */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * 单行单选标签组（横向可滚动）：全圆 pill，选中 = 琥珀金软底 + 金字 + 金描边。
+ * 自定义绘制以贴合设计稿，不走 M3 FilterChip 默认配色。
+ */
 @Composable
 fun <T> ChipSelector(
     options: List<Pair<T, String>>,
@@ -210,18 +223,34 @@ fun <T> ChipSelector(
     modifier: Modifier = Modifier,
     onSelect: (T) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     Row(
         modifier = modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         options.forEach { (value, label) ->
-            FilterChip(
-                selected = value == selected,
-                onClick = { onSelect(value) },
-                label = { Text(label) }
-            )
+            val isOn = value == selected
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(if (isOn) cs.primary.copy(alpha = 0.14f) else cs.surface)
+                    .border(
+                        width = 1.dp,
+                        color = if (isOn) cs.primary.copy(alpha = 0.45f) else cs.outlineVariant,
+                        shape = RoundedCornerShape(99.dp)
+                    )
+                    .selectable(selected = isOn, onClick = { onSelect(value) })
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (isOn) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (isOn) cs.primary else cs.onSurfaceVariant
+                )
+            }
         }
     }
 }

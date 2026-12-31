@@ -5,6 +5,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -47,13 +51,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.lutdemo.R
 import com.example.lutdemo.core.ExifInfo
@@ -67,6 +74,7 @@ import com.example.lutdemo.ui.components.ChipSelector
 import com.example.lutdemo.ui.components.CompareMode
 import com.example.lutdemo.ui.components.CompareView
 import com.example.lutdemo.ui.components.ScopeView
+import com.example.lutdemo.ui.components.SectionCard
 import com.example.lutdemo.core.ai.AiBatchOptions
 import com.example.lutdemo.core.ai.AiBatchPlanner
 import com.example.lutdemo.core.ai.AiConfig
@@ -250,25 +258,31 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
         ) {
             Spacer(Modifier.height(4.dp))
 
-            // 标题 + 撤销 / 重做 / 重置
+            // 标题栏：标题 / 副标题各占一行（单行省略，大字体也不会折词）；
+            // 主题切换在标题右侧；撤销 / 重做 / 重置仅在加载图片后出现，避免空态拥挤
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "LUTdemo",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "LUT · 曲线 · 局部 · 细节 · 胶片 · 裁剪 · 修复 · 画框 · RAW",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                val titleBtnPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
-                TextButton(onClick = viewModel::cycleThemeMode, contentPadding = titleBtnPadding) {
+                Text(
+                    text = "LUTdemo",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "PRO",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 2.sp
+                )
+                TextButton(
+                    onClick = viewModel::cycleThemeMode,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                ) {
                     Text(
                         when (state.themeMode) {
                             com.example.lutdemo.ui.theme.ThemeMode.SYSTEM -> "随系统"
@@ -277,85 +291,107 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                         }
                     )
                 }
-                TextButton(onClick = viewModel::undo, enabled = state.canUndo, contentPadding = titleBtnPadding) { Text("撤销") }
-                TextButton(onClick = viewModel::redo, enabled = state.canRedo, contentPadding = titleBtnPadding) { Text("重做") }
-                TextButton(onClick = viewModel::resetParams, contentPadding = titleBtnPadding) { Text("重置") }
+            }
+            Text(
+                text = "LUT · 曲线 · 局部 · 细节 · 胶片 · 裁剪 · 修复 · 画框 · RAW",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (state.imageUri != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val titleBtnPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                    TextButton(onClick = viewModel::undo, enabled = state.canUndo, contentPadding = titleBtnPadding) { Text("撤销") }
+                    TextButton(onClick = viewModel::redo, enabled = state.canRedo, contentPadding = titleBtnPadding) { Text("重做") }
+                    TextButton(onClick = viewModel::resetParams, contentPadding = titleBtnPadding) { Text("重置") }
+                }
             }
 
-            // 操作按钮：按钮较多，用 FlowRow 自动换行（窄屏 / 大字体不会挤出屏幕）
-            val actionPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = {
-                        pickImage.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    contentPadding = actionPadding
-                ) { Text("选择图片") }
+            // 操作按钮：仅在加载图片后出现；空态由首页导入大卡承担入口
+            if (state.imageUri != null) {
+                // 操作按钮：按钮较多，用 FlowRow 自动换行（窄屏 / 大字体不会挤出屏幕）
+                val actionPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            pickImage.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        contentPadding = actionPadding
+                    ) { Text("选择图片") }
 
-                OutlinedButton(
-                    onClick = { pickRaw.launch(arrayOf("*/*")) },
-                    contentPadding = actionPadding
-                ) { Text("导入 RAW") }
+                    OutlinedButton(
+                        onClick = { pickRaw.launch(arrayOf("*/*")) },
+                        contentPadding = actionPadding
+                    ) { Text("导入 RAW") }
 
-                OutlinedButton(
-                    onClick = { pickLut.launch(arrayOf("*/*")) },
-                    contentPadding = actionPadding
-                ) { Text("导入 LUT") }
+                    OutlinedButton(
+                        onClick = { pickLut.launch(arrayOf("*/*")) },
+                        contentPadding = actionPadding
+                    ) { Text("导入 LUT") }
 
-                OutlinedButton(
-                    onClick = viewModel::openAiPanel,
-                    enabled = !state.aiLoading,
-                    contentPadding = actionPadding
-                ) { Text(if (state.aiLoading) "AI…" else "AI 修图") }
+                    // 编辑 / 导出 / 批量类操作只在加载图片后出现，空态保持干净
+                    if (state.imageUri != null) {
+                        OutlinedButton(
+                            onClick = viewModel::openAiPanel,
+                            enabled = !state.aiLoading,
+                            contentPadding = actionPadding
+                        ) { Text(if (state.aiLoading) "AI…" else "AI 修图") }
 
-                OutlinedButton(
-                    onClick = { showExportDialog = true },
-                    enabled = state.imageUri != null,
-                    contentPadding = actionPadding
-                ) { Text("导出") }
+                        OutlinedButton(
+                            onClick = { showExportDialog = true },
+                            enabled = !state.isExporting,
+                            contentPadding = actionPadding
+                        ) { Text("导出") }
 
-                OutlinedButton(
-                    onClick = { showBatchDialog = true },
-                    enabled = !state.batchRunning,
-                    contentPadding = actionPadding
-                ) { Text("批量导出") }
+                        OutlinedButton(
+                            onClick = { showBatchDialog = true },
+                            enabled = !state.batchRunning,
+                            contentPadding = actionPadding
+                        ) { Text("批量导出") }
 
-                OutlinedButton(
-                    onClick = { showAiBatchDialog = true },
-                    enabled = !state.aiBatchRunning,
-                    contentPadding = actionPadding
-                ) { Text(if (state.aiBatchRunning) "AI 批量…" else "AI 批量") }
+                        OutlinedButton(
+                            onClick = { showAiBatchDialog = true },
+                            enabled = !state.aiBatchRunning,
+                            contentPadding = actionPadding
+                        ) { Text(if (state.aiBatchRunning) "AI 批量…" else "AI 批量") }
 
-                OutlinedButton(
-                    onClick = { showWorkflowDialog = true },
-                    contentPadding = actionPadding
-                ) { Text("工作流") }
+                        OutlinedButton(
+                            onClick = { showWorkflowDialog = true },
+                            contentPadding = actionPadding
+                        ) { Text("工作流") }
 
-                OutlinedButton(
-                    onClick = {
-                        batchOverride = null
-                        pickBatchRaw.launch(arrayOf("*/*"))
-                    },
-                    enabled = !state.batchRunning,
-                    contentPadding = actionPadding
-                ) { Text("批量 RAW") }
+                        OutlinedButton(
+                            onClick = {
+                                batchOverride = null
+                                pickBatchRaw.launch(arrayOf("*/*"))
+                            },
+                            enabled = !state.batchRunning,
+                            contentPadding = actionPadding
+                        ) { Text("批量 RAW") }
 
-                OutlinedButton(
-                    onClick = { showCompareDialog = true },
-                    enabled = state.processed != null && !state.isExporting,
-                    contentPadding = actionPadding
-                ) { Text("对比拼图") }
+                        OutlinedButton(
+                            onClick = { showCompareDialog = true },
+                            enabled = state.processed != null && !state.isExporting,
+                            contentPadding = actionPadding
+                        ) { Text("对比拼图") }
 
-                OutlinedButton(
-                    onClick = viewModel::toggleHistogram,
-                    contentPadding = actionPadding
-                ) { Text(if (state.showHistogram) "直方图 开" else "直方图 关") }
+                        OutlinedButton(
+                            onClick = viewModel::toggleHistogram,
+                            contentPadding = actionPadding
+                        ) { Text(if (state.showHistogram) "直方图 开" else "直方图 关") }
+                    }
+                }
             }
 
             if (state.isLoading || state.isExporting || state.aiLoading) {
@@ -394,11 +430,15 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
 
             val original = state.original
             if (original == null) {
-                EmptyHint(onClick = {
-                    pickImage.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                })
+                HomeEmpty(
+                    onPickImage = {
+                        pickImage.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onPickRaw = { pickRaw.launch(arrayOf("*/*")) },
+                    onPickLut = { pickLut.launch(arrayOf("*/*")) }
+                )
             } else {
                 val processed = state.processed ?: original
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -483,71 +523,76 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 }
             }
 
-            // 工具分页：每页只显示一个面板，避免页面过长
-            ChipSelector(
-                options = EditorTool.entries.map { it to it.label },
-                selected = tool,
-                onSelect = viewModel::setTool
-            )
-
-            when (tool) {
-                EditorTool.PRESETS -> PresetsSection(
-                    state = state,
-                    viewModel = viewModel,
-                    onImportPreset = { pickPresetImport.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                    onExportPreset = { createPresetDoc.launch("lutdemo-preset.json") },
-                    onPickReference = {
-                        pickReference.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    onExportBundle = { createBundleDoc.launch("lutdemo-bundle.zip") },
-                    onImportBundle = { pickBundleImport.launch(arrayOf("application/zip", "*/*")) },
-                    onBatchSnapshot = { snapshot ->
-                        batchOverride = snapshot.params
-                        batchSettings = ExportSettings()
-                        pickBatch.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    onImportXmp = { pickXmp.launch(arrayOf("*/*")) }
+            // 工具分页与编辑面板只在加载图片后展开；空态用快速上手卡片，避免页面过长
+            if (original != null) {
+                // 工具分页：每页只显示一个面板，避免页面过长
+                ChipSelector(
+                    options = EditorTool.entries.map { it to it.label },
+                    selected = tool,
+                    onSelect = viewModel::setTool
                 )
 
-                EditorTool.LIGHT -> LightSection(state, viewModel)
-                EditorTool.CURVE -> CurveSection(state, viewModel)
-                EditorTool.COLOR -> ColorSection(state, viewModel)
-                EditorTool.HSL -> HslSection(state, viewModel)
-                EditorTool.GRADING -> GradingSection(state, viewModel)
-                EditorTool.LOCAL -> LocalSection(state, viewModel)
-                EditorTool.DETAIL -> DetailSection(state, viewModel)
-                EditorTool.EFFECTS -> EffectsSection(state, viewModel, onPickOverlay = {
-                    pickOverlay.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                when (tool) {
+                    EditorTool.PRESETS -> PresetsSection(
+                        state = state,
+                        viewModel = viewModel,
+                        onImportPreset = { pickPresetImport.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        onExportPreset = { createPresetDoc.launch("lutdemo-preset.json") },
+                        onPickReference = {
+                            pickReference.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onExportBundle = { createBundleDoc.launch("lutdemo-bundle.zip") },
+                        onImportBundle = { pickBundleImport.launch(arrayOf("application/zip", "*/*")) },
+                        onBatchSnapshot = { snapshot ->
+                            batchOverride = snapshot.params
+                            batchSettings = ExportSettings()
+                            pickBatch.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onImportXmp = { pickXmp.launch(arrayOf("*/*")) }
                     )
-                })
-                EditorTool.FILM -> FilmSection(state, viewModel)
-                EditorTool.FRAME -> FrameSection(state, viewModel)
-                EditorTool.GEOMETRY -> GeometrySection(state, viewModel)
-                EditorTool.HEAL -> HealSection(state, viewModel)
-                EditorTool.LUT -> LutSection(
-                    state = state,
-                    onImportLut = { pickLut.launch(arrayOf("*/*")) },
-                    viewModel = viewModel,
-                    onExportCube = { createCubeDoc.launch("lutdemo_lut.cube") }
-                )
 
-                EditorTool.WATERMARK -> WatermarkSection(
-                    config = state.params.watermark,
-                    exif = state.exif,
-                    viewModel = viewModel,
-                    onPickLogo = {
-                        pickLogo.launch(
+                    EditorTool.LIGHT -> LightSection(state, viewModel)
+                    EditorTool.CURVE -> CurveSection(state, viewModel)
+                    EditorTool.COLOR -> ColorSection(state, viewModel)
+                    EditorTool.HSL -> HslSection(state, viewModel)
+                    EditorTool.GRADING -> GradingSection(state, viewModel)
+                    EditorTool.LOCAL -> LocalSection(state, viewModel)
+                    EditorTool.DETAIL -> DetailSection(state, viewModel)
+                    EditorTool.EFFECTS -> EffectsSection(state, viewModel, onPickOverlay = {
+                        pickOverlay.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
-                    }
-                )
+                    })
+                    EditorTool.FILM -> FilmSection(state, viewModel)
+                    EditorTool.FRAME -> FrameSection(state, viewModel)
+                    EditorTool.GEOMETRY -> GeometrySection(state, viewModel)
+                    EditorTool.HEAL -> HealSection(state, viewModel)
+                    EditorTool.LUT -> LutSection(
+                        state = state,
+                        onImportLut = { pickLut.launch(arrayOf("*/*")) },
+                        viewModel = viewModel,
+                        onExportCube = { createCubeDoc.launch("lutdemo_lut.cube") }
+                    )
 
-                EditorTool.AI -> AiSection(state, viewModel)
+                    EditorTool.WATERMARK -> WatermarkSection(
+                        config = state.params.watermark,
+                        exif = state.exif,
+                        viewModel = viewModel,
+                        onPickLogo = {
+                            pickLogo.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                    )
+
+                    EditorTool.AI -> AiSection(state, viewModel)
+                }
+            } else {
+                QuickStartCard()
             }
 
             Spacer(Modifier.height(24.dp))
@@ -890,33 +935,101 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
     }
 }
 
-/** 没有选图时的占位提示 */
+/** 空态快速上手：只讲流程，不铺开编辑面板（加载图片后各面板自动出现） */
 @Composable
-private fun EmptyHint(onClick: () -> Unit) {
+private fun QuickStartCard() {
+    SectionCard(title = "快速上手") {
+        Text(
+            text = "1. 选择图片（JPG / PNG / WebP），或用上方「导入 RAW」打开 ARW / DNG 等原始格式",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Text(
+            text = "2. 一键套用风格配方，或交给 AI 修图；光效 / 曲线 / 颜色等面板可逐项微调",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Text(
+            text = "3. 导出近无损 JPG / PNG / 16bit TIFF，也可批量导出或 AI 批量修图",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Text(
+            text = "加载图片后，预设 / 光效 / 曲线 / 颜色 / 混色 / 分级 / 局部 / 细节 / 效果 / 胶片 / 画框 / 裁剪 / 修复 / LUT / 水印 / AI 全部面板会在下方展开。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/** 首页空态：金边导入大卡 + RAW / LUT 次入口（设计稿首页结构，一屏讲清流程） */
+@Composable
+private fun HomeEmpty(onPickImage: () -> Unit, onPickRaw: () -> Unit, onPickLut: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(220.dp)
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onPickImage)
             .semantics { contentDescription = "选择图片开始修图" },
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+        shape = RoundedCornerShape(22.dp),
+        color = cs.surface,
+        border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.22f))
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(
+            modifier = Modifier
+                .background(Brush.linearGradient(listOf(cs.surfaceVariant, cs.surface)))
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(cs.primary.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("＋", color = cs.primary, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "点击这里选择图片开始",
+                    text = "导入照片，开始修图",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    fontWeight = FontWeight.SemiBold
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "支持 JPG / PNG / WebP / RAW，也可用上方「导入 RAW」",
+                    text = "JPG · PNG · WebP · RAW（ARW / DNG / CR3…）\n16bit 解码 · 机内白平衡 · 近无损导出",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = cs.onSurfaceVariant
                 )
             }
+            Text("→", color = cs.primary, fontSize = 18.sp)
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        HomeQuickCard("导入 RAW", "索尼 ARW 全系无损", Modifier.weight(1f), onPickRaw)
+        HomeQuickCard("导入 LUT", ".cube · 内置 40+ 风格", Modifier.weight(1f), onPickLut)
+    }
+}
+
+/** 首页次入口小卡 */
+@Composable
+private fun HomeQuickCard(title: String, sub: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        color = cs.surface,
+        border = BorderStroke(1.dp, cs.outlineVariant)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = cs.primary)
+            Spacer(Modifier.height(3.dp))
+            Text(sub, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
         }
     }
 }

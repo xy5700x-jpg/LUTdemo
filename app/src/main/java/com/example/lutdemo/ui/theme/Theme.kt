@@ -8,33 +8,38 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 /**
- * 浅色主题：去掉动态取色以保证可复现。
- * 修图 App 的浅色方案偏中性灰，避免环境色干扰对画面色彩的判断。
+ * 浅色主题：暖纸底 + 琥珀金强调（与深色同一设计语言）。
+ * 金色在浅底上压暗为棕金以保证对比度；去掉动态取色以保证可复现。
  */
 private val LightScheme = lightColorScheme(
-    primary = Color(0xFF1F6FEB),
+    primary = Color(0xFF9A6B1F),
     onPrimary = Color.White,
-    secondary = Color(0xFF4C6B8A),
-    background = Color(0xFFF7F8FA),
-    surface = Color.White,
-    surfaceVariant = Color(0xFFE8ECF2),
-    onSurface = Color(0xFF15181C),
-    onSurfaceVariant = Color(0xFF42474E)
+    secondary = Color(0xFF6B5B3E),
+    background = Color(0xFFF7F5F0),
+    surface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFFEDE9E0),
+    onSurface = Color(0xFF171512),
+    onSurfaceVariant = Color(0xFF5C5648),
+    outline = Color(0xFFD8D2C4),
+    outlineVariant = Color(0xFFE4DFD3)
 )
 
 /**
- * 深色主题：修图时更常用——低环境亮度让画面色彩判断更准，也更省电（OLED）。
- * 背景用近黑而非纯黑，保留层次；primary 提亮以保证深底上的可读性。
+ * 深色主题（设计稿基准）：近黑 #08080A + 琥珀金 #E4B04E。
+ * 层次靠明度（#15151A / #1C1C22）不靠彩色；文字三级 #F3F3F6 / #86868F / #5C5C66。
+ * 低环境亮度让画面色彩判断更准，也更省电（OLED）。
  */
 private val DarkScheme = darkColorScheme(
-    primary = Color(0xFF7FB3FF),
-    onPrimary = Color(0xFF0A2540),
-    secondary = Color(0xFF9FB6CC),
-    background = Color(0xFF101318),
-    surface = Color(0xFF171B21),
-    surfaceVariant = Color(0xFF232A33),
-    onSurface = Color(0xFFE6E9EE),
-    onSurfaceVariant = Color(0xFFAEB6C0)
+    primary = Color(0xFFE4B04E),
+    onPrimary = Color(0xFF191204),
+    secondary = Color(0xFFC9B78E),
+    background = Color(0xFF08080A),
+    surface = Color(0xFF15151A),
+    surfaceVariant = Color(0xFF1C1C22),
+    onSurface = Color(0xFFF3F3F6),
+    onSurfaceVariant = Color(0xFF86868F),
+    outline = Color(0xFF3A3A42),
+    outlineVariant = Color(0xFF26262C)
 )
 
 /**
