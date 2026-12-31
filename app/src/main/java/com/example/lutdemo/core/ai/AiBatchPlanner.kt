@@ -87,13 +87,15 @@ object AiBatchPlanner {
     fun requestFor(
         options: AiBatchOptions,
         config: AiConfig,
-        lutChoices: String
+        lutChoices: String,
+        statsSummary: String = ""
     ): AiRequest = AiRequest(
         task = options.effectiveTask,
         instruction = options.instruction,
         config = config,
         lutChoices = lutChoices,
-        currentSummary = ""
+        currentSummary = "",
+        statsSummary = statsSummary
     )
 
     /** 同一张图 + 同一配置 60 秒内复用分析结果，避免重复消耗免费额度 */
@@ -110,6 +112,7 @@ object AiBatchPlanner {
         config.provider.name,
         config.model,
         config.baseUrl,
+        config.sendImage.toString(),
         baseHash.toString()
     ).joinToString("|")
 
@@ -185,7 +188,7 @@ object AiBatchPlanner {
                 options.offlineOnly -> "仅离线顾问"
                 !needsCloud(config, options) -> "离线顾问（未配置服务）"
                 config.provider == AiProvider.GEMINI -> "Gemini ${config.model}"
-                else -> "OpenAI 兼容 ${config.model}"
+                else -> "OpenAI 兼容 ${config.model}" + if (!config.sendImage) "（纯文本）" else ""
             }
         )
         append(" · 强度 ").append((options.strengthClamped * 100).toInt()).append('%')

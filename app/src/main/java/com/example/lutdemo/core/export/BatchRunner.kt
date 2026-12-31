@@ -134,10 +134,16 @@ object BatchRunner {
                                     uri.toString(), options, request.aiConfig, base.hashCode()
                                 )
                                 val ai = cache[key] ?: if (useCloud) {
-                                    val preview = AiImageEncoder.encodePreview(loaded.bitmap)
+                                    // 纯文本模型不上传图，改发每张图自己的统计摘要
+                                    val preview = if (request.aiConfig.sendImage) {
+                                        AiImageEncoder.encodePreview(loaded.bitmap)
+                                    } else null
                                     runCatching {
                                         AiEngine.analyze(
-                                            AiBatchPlanner.requestFor(options, request.aiConfig, request.lutChoices),
+                                            AiBatchPlanner.requestFor(
+                                                options, request.aiConfig, request.lutChoices,
+                                                statsSummary = if (request.aiConfig.sendImage) "" else stats.summary()
+                                            ),
                                             preview
                                         )
                                     }.getOrElse { e ->

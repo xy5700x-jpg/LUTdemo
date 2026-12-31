@@ -778,9 +778,10 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
         )
     }
 
-    // AI 服务设置：Gemini 免费 Key 或任意 OpenAI 兼容端点（本地 Ollama / 自建网关等）
+    // AI 服务设置：国内服务一键预设 / Gemini 免费 Key / 任意 OpenAI 兼容端点（本地 Ollama 等）
     if (state.showAiSettings) {
         var cfg by remember(state.aiConfig) { mutableStateOf(state.aiConfig) }
+        val matchedPreset = com.example.lutdemo.core.ai.AiProviderPresets.match(cfg)
         AlertDialog(
             onDismissRequest = viewModel::dismissAiSettings,
             title = { Text("AI 服务设置") },
@@ -794,6 +795,26 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                         selected = cfg.provider,
                         onSelect = { cfg = cfg.copy(provider = it) }
                     )
+                    if (cfg.provider == AiProvider.OPENAI_COMPATIBLE) {
+                        Text(
+                            text = "一键填入（国内直连 / 本地，点选后只需补 Key）：",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            com.example.lutdemo.core.ai.AiProviderPresets.ALL.forEach { preset ->
+                                FilterChip(
+                                    selected = matchedPreset?.id == preset.id,
+                                    onClick = {
+                                        cfg = com.example.lutdemo.core.ai.AiProviderPresets.apply(cfg, preset)
+                                    },
+                                    label = { Text(preset.label + if (preset.free) "·免费" else "") }
+                                )
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = cfg.apiKey,
                         onValueChange = { cfg = cfg.copy(apiKey = it) },
@@ -804,7 +825,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                     OutlinedTextField(
                         value = cfg.model,
                         onValueChange = { cfg = cfg.copy(model = it) },
-                        label = { Text("模型名") },
+                        label = { Text("模型名（可换同家其它模型）") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -816,14 +837,40 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "模型支持图片输入（上传 1024px 预览）",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = cfg.sendImage,
+                                onCheckedChange = { cfg = cfg.copy(sendImage = it) }
+                            )
+                        }
+                        if (!cfg.sendImage) {
+                            Text(
+                                text = "纯文本模式：不上传任何图片，只发画面统计摘要，适合 deepseek-chat 等纯文本模型。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                     Text(
-                        text = if (cfg.provider == AiProvider.GEMINI) {
-                            "到 aistudio.google.com 免费申请 Key，存一次即可长期用；依次尝试 gemini-2.5-flash / 2.0-flash / 1.5-flash。" +
-                                "Key 只存本机，不随预设 / XMP / .cube 导出。"
-                        } else {
-                            "兼容任何 OpenAI /chat/completions 多模态端点（Ollama、LM Studio、vLLM、自建网关等）。" +
-                                "模型需支持图片输入；图片只传长边 1024px 的压缩预览，原图与 RAW 不上传。"
+                        text = when {
+                            cfg.provider == AiProvider.GEMINI ->
+                                "到 aistudio.google.com 免费申请 Key，存一次即可长期用；依次尝试 gemini-2.5-flash / 2.0-flash / 1.5-flash。" +
+                                    "Key 只存本机，不随预设 / XMP / .cube 导出。"
+                            matchedPreset != null ->
+                                matchedPreset.keyHint + "。" + matchedPreset.note +
+                                    "。Key 只存本机，不随预设 / XMP / .cube 导出。"
+                            else ->
+                                "兼容任何 OpenAI /chat/completions 端点（国内大模型、Ollama、LM Studio、vLLM、自建网关等）。" +
+                                    "支持图片的模型只传长边 1024px 的压缩预览，原图与 RAW 不上传。"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

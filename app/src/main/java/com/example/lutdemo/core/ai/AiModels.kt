@@ -28,8 +28,8 @@ enum class AiTask(val label: String) {
 enum class AiProvider(val label: String) {
     /** Google AI Studio 免费额度 */
     GEMINI("Gemini"),
-    /** 任意 OpenAI 兼容端点：本地 Ollama / LM Studio / 免费中转等 */
-    OPENAI_COMPATIBLE("OpenAI 兼容")
+    /** 任意 OpenAI 兼容端点：国内大模型 / 本地 Ollama / LM Studio / 自建网关等 */
+    OPENAI_COMPATIBLE("国内/兼容端点")
 }
 
 /**
@@ -37,6 +37,8 @@ enum class AiProvider(val label: String) {
  *
  * @param baseUrl OpenAI 兼容端点根地址，例如 `http://10.0.2.2:11434/v1`；
  *                留空时使用官方 Gemini 地址（仅 GEMINI 有效）
+ * @param sendImage 是否上传预览图。纯文本模型（如 deepseek-chat）置 false：
+ *                不传图，改为在提示词里附画面统计摘要（旧配置缺省为 true）
  */
 @Serializable
 data class AiConfig(
@@ -44,7 +46,8 @@ data class AiConfig(
     val apiKey: String = "",
     val model: String = "gemini-2.5-flash",
     val baseUrl: String = "",
-    val temperature: Float = 0.3f
+    val temperature: Float = 0.3f,
+    val sendImage: Boolean = true
 ) {
     val hasKey: Boolean get() = apiKey.isNotBlank()
 }
@@ -149,5 +152,7 @@ data class AiRequest(
     /** 内置 LUT 清单文本（id｜说明） */
     val lutChoices: String = "",
     /** 当前参数的可读摘要（CRITIQUE / 增量指令用） */
-    val currentSummary: String = ""
+    val currentSummary: String = "",
+    /** 纯文本模式下的画面统计摘要（不传图时给模型推断场景用） */
+    val statsSummary: String = ""
 )

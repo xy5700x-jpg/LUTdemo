@@ -1049,7 +1049,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val current = _state.value.params
         val cacheKey = listOf(
             sourceUri?.toString().orEmpty(), task.name, instruction.trim(),
-            config.provider.name, config.model, config.baseUrl, current.hashCode().toString()
+            config.provider.name, config.model, config.baseUrl, config.sendImage.toString(),
+            current.hashCode().toString()
         ).joinToString("|")
         val cached = aiCachedResult
         if (cached != null && cacheKey == aiCacheKey &&
@@ -1068,7 +1069,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     AiEngine.fallback(stats, "未配置 Key / 端点，已使用离线顾问")
                 } else {
                     runCatching {
-                        val base64 = AiImageEncoder.encodePreview(source)
+                        // 纯文本模型（sendImage=false）不上传图，改发统计摘要
+                        val base64 = if (config.sendImage) AiImageEncoder.encodePreview(source) else null
                         val request = AiRequest(
                             task = task,
                             instruction = instruction,
@@ -1076,7 +1078,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             lutChoices = AiEngine.lutChoices(
                                 builtInLuts.map { it.preset.id to "${it.preset.name}：${it.preset.subtitle}" }
                             ),
-                            currentSummary = AiEngine.currentSummary(current)
+                            currentSummary = AiEngine.currentSummary(current),
+                            statsSummary = if (config.sendImage) "" else stats.summary()
                         )
                         AiEngine.analyze(request, base64)
                     }.getOrElse { error ->

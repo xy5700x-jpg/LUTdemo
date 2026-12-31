@@ -9,6 +9,7 @@ import com.example.lutdemo.core.params.SplitTone
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** 一张图的轻量色彩统计（纯 Kotlin，JVM 单测可直接构造） */
 data class AiImageStats(
@@ -27,6 +28,25 @@ data class AiImageStats(
     val samples: Int = 0
 ) {
     val dynamicRange: Float get() = p95 - p05
+
+    /**
+     * 给纯文本模型（不支持图片输入）的可读摘要：
+     * 不传图时把这段写进提示词，让模型凭客观统计推断影调 / 色调，参数保守。
+     */
+    fun summary(): String = buildString {
+        append("平均亮度 ").append(pct(meanLuma))
+        append("，动态范围(P95-P05) ").append(pct(dynamicRange))
+        append("，对比度(亮度标准差) ").append(pct(stdLuma))
+        append("，平均饱和度 ").append(pct(meanSaturation))
+        append("，冷暖 ").append(if (warmth >= 0f) "偏暖+" else "偏冷-").append(pct(abs(warmth)))
+        append("，暗部像素占比 ").append(pct(darkRatio))
+        append("，高光像素占比 ").append(pct(brightRatio))
+        append("，蓝色调占比 ").append(pct(blueRatio))
+        append("，绿色调占比 ").append(pct(greenRatio))
+        append("，肤色占比 ").append(pct(skinRatio))
+    }
+
+    private fun pct(v: Float): String = "${(v.coerceIn(0f, 1f) * 100f).roundToInt()}%"
 }
 
 /**

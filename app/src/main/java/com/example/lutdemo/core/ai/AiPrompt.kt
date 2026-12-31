@@ -66,6 +66,11 @@ object AiPrompt {
             append("\n当前客户端已生效的参数摘要（可在此基础上给建议，不要重复叠加）：\n")
             append(request.currentSummary.take(1200))
         }
+        if (request.statsSummary.isNotBlank()) {
+            append("\n\n注意：本次未附带图片（模型不支持图片输入）。以下是照片的客观像素统计，")
+            append("请据此推断场景、光线与色调；参数保持保守，scene/summary 不要编造具体画面内容：\n")
+            append(request.statsSummary.take(600))
+        }
     }
 
     private fun taskRules(task: AiTask): String = when (task) {

@@ -86,10 +86,14 @@ fun AiSection(state: EditorUiState, viewModel: EditorViewModel) {
         Text(
             text = when {
                 config.provider == com.example.lutdemo.core.ai.AiProvider.GEMINI && !config.hasKey ->
-                    "未配置 Key：可直接用离线顾问，或填入 Gemini 免费 Key 解锁语义分析 / 指令修图"
+                    "未配置 Key：可直接用离线顾问，或在「服务设置」一键接入智谱 / 通义 / Kimi 等国内服务"
                 config.provider == com.example.lutdemo.core.ai.AiProvider.GEMINI ->
                     "Gemini · ${config.model} · Key 已保存在本机"
-                else -> "OpenAI 兼容端点 · ${config.model} · ${config.baseUrl}"
+                else -> {
+                    val preset = com.example.lutdemo.core.ai.AiProviderPresets.match(config)
+                    (preset?.label ?: "OpenAI 兼容端点") + " · ${config.model}" +
+                        if (!config.sendImage) " · 纯文本模式" else ""
+                }
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -203,6 +207,8 @@ fun AiSection(state: EditorUiState, viewModel: EditorViewModel) {
             text = "AI 只回参数 JSON，不生成像素、不替换图片：成片仍由本机全分辨率浮点管线完成，" +
                 "因此 JPEG / RAW / 16bit 导出的近无损链路完全不变。" +
                 "云端模式只上传长边 1024px 的压缩预览（原图与 RAW 数据不上传）；" +
+                "支持智谱 / 通义 / Kimi / 硅基流动 / 豆包 / DeepSeek 一键接入与本地 Ollama，" +
+                "纯文本模型自动改为只发统计摘要、不传图。" +
                 "未配 Key 或云端失败时自动降级为完全离线的本地统计顾问。" +
                 "方案走统一撤销栈，可一键撤销、可调强度、可存历史重放。",
             style = MaterialTheme.typography.bodySmall,
