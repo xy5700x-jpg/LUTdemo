@@ -61,8 +61,12 @@ import com.example.lutdemo.ui.components.AdjustSlider
 import com.example.lutdemo.ui.components.ChipSelector
 import com.example.lutdemo.ui.components.CompareMode
 import com.example.lutdemo.ui.components.CompareView
+import com.example.lutdemo.core.ai.AiBatchOptions
+import com.example.lutdemo.core.ai.AiBatchPlanner
 import com.example.lutdemo.core.ai.AiConfig
+import com.example.lutdemo.core.ai.AiPrompt
 import com.example.lutdemo.core.ai.AiProvider
+import com.example.lutdemo.core.ai.AiTask
 import com.example.lutdemo.ui.sections.AiSection
 import com.example.lutdemo.ui.sections.ColorSection
 import com.example.lutdemo.ui.sections.CurveSection
@@ -122,6 +126,23 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
             }
             viewModel.onRawSelected(picked)
         }
+    }
+
+    // AI 批量修图：每张图独立分析 → 独立参数 → 独立导出
+    var aiBatchSettings by remember { mutableStateOf(ExportSettings()) }
+    var aiBatchOptions by remember { mutableStateOf(state.aiBatchOptions) }
+    var aiBatchRawMode by remember { mutableStateOf(false) }
+    var showAiBatchDialog by remember { mutableStateOf(false) }
+    var showAiBatchExportDialog by remember { mutableStateOf(false) }
+    val pickAiBatch = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.exportBatchAi(uris, aiBatchSettings, aiBatchOptions)
+    }
+    val pickAiBatchRaw = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.exportBatchAi(uris, aiBatchSettings, aiBatchOptions)
     }
 
     // 批量 RAW：SAF 多选（系统相册多选里常常看不到 ARW / CR3 等 RAW）
@@ -274,6 +295,12 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 ) { Text("批量导出") }
 
                 OutlinedButton(
+                    onClick = { showAiBatchDialog = true },
+                    enabled = !state.aiBatchRunning,
+                    contentPadding = actionPadding
+                ) { Text(if (state.aiBatchRunning) "AI 批量…" else "AI 批量") }
+
+                OutlinedButton(
                     onClick = {
                         batchOverride = null
                         batchSettings = batchSettings
@@ -306,6 +333,22 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                     Text(
                         text = "批量导出中 ${state.batchDone}/${state.batchTotal}" +
                             if (state.batchFailed > 0) "（失败 ${state.batchFailed}）" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = viewModel::cancelBatch) { Text("取消") }
+                }
+            }
+            if (state.aiBatchRunning) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "AI 批量 ${state.aiBatchDone}/${state.aiBatchTotal} · ${state.aiBatchCurrent}" +
+                            " · ${state.aiBatchModel} · 导出 ${state.aiBatchExported}" +
+                            " · 离线 ${state.aiBatchOffline}" +
+                            if (state.aiBatchFailed > 0) " · 失败 ${state.aiBatchFailed}" else "",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.weight(1f)
                     )
@@ -486,6 +529,43 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 pickBatch.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                 )
+            }
+        )
+    }
+
+    if (showAiBatchDialog) {
+        AiBatchDialog(
+            initial = state.aiBatchOptions,
+            config = state.aiConfig,
+            onDismiss = { showAiBatchDialog = false },
+            onConfirm = { options, rawMode ->
+                aiBatchOptions = options
+                aiBatchRawMode = rawMode
+                showAiBatchDialog = false
+                showAiBatchExportDialog = true
+            }
+        )
+    }
+
+    if (showAiBatchExportDialog) {
+        ExportDialog(
+            title = "AI 批量 · 导出设置",
+            confirmLabel = if (aiBatchRawMode) "选择 RAW 文件" else "选择图片",
+            note = "每张图会先单独跑一次 AI 分析，再按它自己的方案全尺寸出图（不是共用一套参数）。" +
+                "云端只上传 1024px 压缩预览，原图与 RAW 数据不上传；没配服务或断网时自动用离线顾问。" +
+                "命名模板里的 {seq} 会按导出顺序编号，多套候选会自动加方案名后缀。",
+            initial = aiBatchSettings,
+            onDismiss = { showAiBatchExportDialog = false },
+            onConfirm = { settings ->
+                showAiBatchExportDialog = false
+                aiBatchSettings = settings
+                if (aiBatchRawMode) {
+                    pickAiBatchRaw.launch(arrayOf("*/*"))
+                } else {
+                    pickAiBatch.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                }
             }
         )
     }
@@ -895,6 +975,146 @@ private fun ExportDialog(
             }) {
                 Text(confirmLabel)
             }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
+}
+
+/**
+ * AI 批量修图选项：每张图独立分析的任务、指令、方案强度、离线/云端、多候选与基线。
+ *
+ * 确认后先走通用导出设置对话框，再打开系统多选；选图方式与相册 / SAF 两种来源对应，
+ * 因此批量链路能同时覆盖普通图片和索尼 ARW 等 RAW 容器。
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun AiBatchDialog(
+    initial: AiBatchOptions,
+    config: AiConfig,
+    onDismiss: () -> Unit,
+    onConfirm: (AiBatchOptions, Boolean) -> Unit
+) {
+    var task by remember { mutableStateOf(initial.effectiveTask) }
+    var instruction by remember { mutableStateOf(initial.instruction) }
+    var strength by remember { mutableStateOf(initial.strengthClamped) }
+    var offlineOnly by remember { mutableStateOf(initial.offlineOnly) }
+    var everyVariant by remember { mutableStateOf(initial.everyVariant) }
+    var neutralBase by remember { mutableStateOf(initial.neutralBase) }
+    var rawMode by remember { mutableStateOf(false) }
+    val current = AiBatchOptions(
+        task = task,
+        instruction = instruction,
+        strength = strength,
+        offlineOnly = offlineOnly,
+        everyVariant = everyVariant,
+        neutralBase = neutralBase
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("AI 批量修图") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .height(430.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = "每张图会单独分析、单独生成一套参数，再各自全尺寸导出；不是把同一套参数套到所有图上。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                ChipSelector(
+                    options = listOf(
+                        AiTask.AUTO to AiTask.AUTO.label,
+                        AiTask.INSTRUCTION to AiTask.INSTRUCTION.label,
+                        AiTask.STYLES to AiTask.STYLES.label
+                    ),
+                    selected = task,
+                    onSelect = { task = it }
+                )
+                if (task == AiTask.INSTRUCTION) {
+                    OutlinedTextField(
+                        value = instruction,
+                        onValueChange = { instruction = it.take(200) },
+                        label = { Text("对每张图都执行同一句指令") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        AiPrompt.QUICK_INSTRUCTIONS.take(6).forEach { text ->
+                            FilterChip(
+                                selected = instruction == text,
+                                onClick = { instruction = text },
+                                label = { Text(text) }
+                            )
+                        }
+                    }
+                }
+                AdjustSlider(
+                    label = "AI 方案强度",
+                    value = strength,
+                    valueRange = 0f..1f,
+                    valueText = "${(strength * 100).roundToInt()}%",
+                    onChange = { strength = it }
+                )
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = offlineOnly, onCheckedChange = { offlineOnly = it })
+                    Text(
+                        text = "仅用离线顾问（零网络、零额度消耗）",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Switch(
+                        checked = everyVariant,
+                        onCheckedChange = { everyVariant = it },
+                        enabled = task == AiTask.STYLES
+                    )
+                    Text(
+                        text = "风格候选时每套方案各导出一份（最多 3 份/张）",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = !neutralBase, onCheckedChange = { neutralBase = !it })
+                    Text(
+                        text = "叠加到当前编辑参数（默认从中性参数起算）",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = rawMode, onCheckedChange = { rawMode = it })
+                    Text(
+                        text = "用文件选择器多选 RAW（ARW / CR3 / DNG 等）",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+                Text(
+                    text = AiBatchPlanner.describe(current, config),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "下一步设置导出格式与命名；处理中顶部会显示进度、模型与离线次数，可随时取消。" +
+                        "云端服务没配好或请求失败时自动降级为离线顾问，不会中断整批。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(current, rawMode) }) { Text("下一步") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }

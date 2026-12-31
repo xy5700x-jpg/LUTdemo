@@ -16,6 +16,9 @@ import com.example.lutdemo.core.adjust.CurveMath
 import com.example.lutdemo.core.adjust.HealProcessor
 import com.example.lutdemo.core.adjust.WhiteBalancePicker
 import com.example.lutdemo.core.ai.AiApply
+import com.example.lutdemo.core.ai.AiBatchOptions
+import com.example.lutdemo.core.ai.AiBatchPlanner
+import com.example.lutdemo.core.ai.AiBatchReport
 import com.example.lutdemo.core.ai.AiConfig
 import com.example.lutdemo.core.ai.AiConfigStore
 import com.example.lutdemo.core.ai.AiEngine
@@ -1624,6 +1627,185 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
     }
+
+    /** 保存批量 AI 修图的选项（下次打开对话框时回填） */
+    fun setAiBatchOptions(options: AiBatchOptions) {
+        _state.update { it.copy(aiBatchOptions = options) }
+    }
+
+    /**
+     * 批量 AI 修图：选中的每一张图都**单独**分析、单独出一套参数、单独全尺寸导出。
+     *
+     * 与 [exportBatch] 的区别：后者把同一套参数套到所有图上；这里每张图的内容
+     * 都会先交给模型（或离线统计顾问）判断，再叠加到统一基线上。
+     *
+     * - 预览图只用于分析，长边 1440（RAW 走 LibRaw 原生解码），云端只收到 1024px 压缩预览；
+     * - 成片仍由 [ImageProcessManager.export] 用全分辨率浮点管线生成，近无损 / 16bit TIFF 链路不变；
+     * - 单张失败不打断整批，进度 / 模型 / 离线次数实时更新，随时可取消。
+     */
+    fun exportBatchAi(
+        uris: List<Uri>,
+        settings: ExportSettings,
+        options: AiBatchOptions = _state.value.aiBatchOptions
+    ) {
+        if (uris.isEmpty()) {
+            postMessage("没有选择图片")
+            return
+        }
+        batchJob?.cancel()
+        setAiBatchOptions(options)
+        val application = getApplication<Application>()
+        val config = _state.value.aiConfig
+        val base = AiBatchPlanner.baseParams(options, _state.value.params)
+        val lutChoices = AiEngine.lutChoices(
+            builtInLuts.map { it.preset.id to "${it.preset.name}：${it.preset.subtitle}" }
+        )
+        val useCloud = AiBatchPlanner.needsCloud(config, options)
+        // 批量产生的蒙版只存在于每张导出参数里，用独立 id 段，不影响当前编辑栈
+        var maskId = 1_000_000L
+
+        batchJob = viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    aiBatchRunning = true,
+                    isExporting = true,
+                    aiBatchTotal = uris.size,
+                    aiBatchDone = 0,
+                    aiBatchFailed = 0,
+                    aiBatchExported = 0,
+                    aiBatchOffline = 0,
+                    aiBatchCurrent = "第 1/${uris.size} 张",
+                    aiBatchModel = if (useCloud) config.model else "离线顾问"
+                )
+            }
+            var done = 0
+            var failed = 0
+            var exported = 0
+            var offlineCount = 0
+            var cloudCount = 0
+            var lastModel = if (useCloud) config.model else "离线顾问"
+            val errors = ArrayList<String>()
+            try {
+                uris.forEachIndexed { index, uri ->
+                    ensureActive()
+                    _state.update { it.copy(aiBatchCurrent = "第 ${index + 1}/${uris.size} 张") }
+                    val cacheKey = AiBatchPlanner.cacheKey(
+                        uri.toString(), options, config, base.hashCode()
+                    )
+                    try {
+                        // 一张图的完整链路：加载预览 → 分析 → 参数落地 → 逐方案全尺寸导出
+                        val step = withContext(Dispatchers.IO) {
+                            val loaded = manager.loadForEditing(uri)
+                            try {
+                                val stats = AiImageEncoder.stats(loaded.bitmap)
+                                val cached = aiCachedResult?.takeIf {
+                                    aiCacheKey == cacheKey &&
+                                        SystemClock.elapsedRealtime() - aiCacheAt < 60_000L
+                                }
+                                val ai = cached ?: if (useCloud) {
+                                    runCatching {
+                                        val preview = AiImageEncoder.encodePreview(loaded.bitmap)
+                                        AiEngine.analyze(
+                                            AiBatchPlanner.requestFor(options, config, lutChoices),
+                                            preview
+                                        )
+                                    }.getOrElse { e ->
+                                        AiEngine.fallback(stats, AiBatchPlanner.readableError(e))
+                                    }
+                                } else {
+                                    AiEngine.fallback(stats, AiBatchPlanner.offlineReason(config, options))
+                                }
+                                val variants = AiBatchPlanner.variantsOf(ai, options)
+                                if (variants.isEmpty()) throw IOException("AI 未给出可用方案")
+                                var files = 0
+                                variants.forEachIndexed { vi, variant ->
+                                    ensureActive()
+                                    val path = builtInLuts.firstOrNull {
+                                        it.preset.id == variant.lutId
+                                    }?.path
+                                    val outcome = AiBatchPlanner.paramsFor(
+                                        variant, base, path, maskId, options
+                                    )
+                                    maskId = outcome.nextMaskId
+                                    val perFile = AiBatchPlanner.settingsFor(
+                                        settings, variant, options, variants.size
+                                    )
+                                    manager.export(
+                                        uri, outcome.params, loaded.exif,
+                                        perFile.format, perFile.quality, perFile.keepExif,
+                                        perFile, seq = AiBatchPlanner.seqOf(index, vi, variants.size)
+                                    )
+                                    files++
+                                }
+                                Triple(ai, files, cacheKey)
+                            } finally {
+                                if (!loaded.bitmap.isRecycled) loaded.bitmap.recycle()
+                            }
+                        }
+                        val (ai, files, key) = step
+                        if (ai.offline) offlineCount++ else cloudCount++
+                        lastModel = if (ai.offline) "离线顾问" else ai.model
+                        if (cachedResult(key) == null && !ai.offline) {
+                            aiCacheKey = key
+                            aiCachedResult = ai
+                            aiCacheAt = SystemClock.elapsedRealtime()
+                        }
+                        exported += files
+                        done++
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        failed++
+                        if (errors.size < 3) {
+                            errors += "第 ${index + 1} 张：${AiBatchPlanner.readableError(e)}"
+                        }
+                    }
+                    _state.update {
+                        it.copy(
+                            aiBatchDone = done + failed,
+                            aiBatchFailed = failed,
+                            aiBatchExported = exported,
+                            aiBatchOffline = offlineCount,
+                            aiBatchModel = lastModel
+                        )
+                    }
+                }
+                postMessage(
+                    AiBatchReport(
+                        total = uris.size, done = done, failed = failed, exported = exported,
+                        cloud = cloudCount, offline = offlineCount, errors = errors
+                    ).message()
+                )
+            } catch (e: CancellationException) {
+                postMessage(
+                    AiBatchReport(
+                        total = uris.size, done = done, failed = failed, exported = exported,
+                        cloud = cloudCount, offline = offlineCount, errors = errors
+                    ).message(cancelled = true)
+                )
+                throw e
+            } finally {
+                _state.update {
+                    it.copy(
+                        aiBatchRunning = false,
+                        isExporting = false,
+                        aiBatchTotal = 0,
+                        aiBatchDone = 0,
+                        aiBatchFailed = 0,
+                        aiBatchExported = 0,
+                        aiBatchOffline = 0,
+                        aiBatchCurrent = ""
+                    )
+                }
+            }
+        }
+    }
+
+    /** 读取短期缓存（封装字段访问，便于批量链路复用） */
+    private fun cachedResult(key: String): AiResult? =
+        aiCachedResult?.takeIf {
+            aiCacheKey == key && SystemClock.elapsedRealtime() - aiCacheAt < 60_000L
+        }
 
     /** 取消批量导出（当前这张处理完后停止） */
     fun cancelBatch() {

@@ -344,7 +344,8 @@ class ImageProcessManager(private val context: Context) {
                     keepExif = keepExif,
                     // RAW 容器读不到 EXIF，用加载时解析好的拍摄参数补齐
                     exifInfo = exif,
-                    settings = opts
+                    settings = opts,
+                    seq = seq
                 ).copy(downscaled = downscaled, resized = resized)
             }
         } finally {

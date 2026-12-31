@@ -3,6 +3,7 @@ package com.example.lutdemo.ui
 import android.graphics.Bitmap
 import android.net.Uri
 import com.example.lutdemo.core.ExifInfo
+import com.example.lutdemo.core.ai.AiBatchOptions
 import com.example.lutdemo.core.ai.AiConfig
 import com.example.lutdemo.core.ai.AiHistoryEntry
 import com.example.lutdemo.core.ai.AiTask
@@ -125,6 +126,16 @@ data class EditorUiState(
     val aiApplied: Boolean = false,
     val aiHistory: List<AiHistoryEntry> = emptyList(),
     val aiSummary: String? = null,
+    /** 批量 AI 修图配置与进度 */
+    val aiBatchOptions: AiBatchOptions = AiBatchOptions(),
+    val aiBatchRunning: Boolean = false,
+    val aiBatchTotal: Int = 0,
+    val aiBatchDone: Int = 0,
+    val aiBatchFailed: Int = 0,
+    val aiBatchExported: Int = 0,
+    val aiBatchOffline: Int = 0,
+    val aiBatchCurrent: String = "",
+    val aiBatchModel: String = "",
     val crashLog: String? = null,
     /** 一次性提示消息（Snackbar），消费后置空 */
     val message: String? = null

@@ -70,7 +70,8 @@ object ImageExporter {
         exifSource: Uri?,
         keepExif: Boolean,
         exifInfo: ExifInfo? = null,
-        settings: ExportSettings? = null
+        settings: ExportSettings? = null,
+        seq: Int = 0
     ): Result {
         val cacheFile = File(
             context.cacheDir,
@@ -88,7 +89,7 @@ object ImageExporter {
                 }
                 // EXIF 写入失败不应阻断导出，直接忽略
             }
-            val (displayName, relativePath) = resolveTarget(context, exifSource, exifInfo, bitmap, format, settings)
+            val (displayName, relativePath) = resolveTarget(context, exifSource, exifInfo, bitmap, format, settings, seq)
             return insertFile(context, cacheFile, format, displayName, relativePath).copy(encoder = encoder)
         } finally {
             cacheFile.delete()
