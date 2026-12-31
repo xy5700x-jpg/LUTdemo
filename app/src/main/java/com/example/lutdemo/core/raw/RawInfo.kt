@@ -8,7 +8,8 @@ package com.example.lutdemo.core.raw
  * @param rawHeight     容器里记录的 RAW 画幅高
  * @param previewWidth  实际用于编辑的位图宽（已按方向旋正）
  * @param previewHeight 实际用于编辑的位图高
- * @param nativeDecode  是否走的 DNG 原生解码（false 表示内嵌 JPEG 预览）
+ * @param nativeDecode  是否走的原生解码（LibRaw / DNG 解拜耳；false 表示内嵌 JPEG 预览）
+ * @param downscaled    原生解码时是否因内存不足退回半尺寸（导出结果提示用）
  */
 data class RawInfo(
     val kind: String,
@@ -16,7 +17,8 @@ data class RawInfo(
     val rawHeight: Int? = null,
     val previewWidth: Int = 0,
     val previewHeight: Int = 0,
-    val nativeDecode: Boolean = false
+    val nativeDecode: Boolean = false,
+    val downscaled: Boolean = false
 ) {
     /** 内嵌预览长边太小（小于 1024px）时提醒用户；原生解码没有这个问题 */
     val lowResolution: Boolean

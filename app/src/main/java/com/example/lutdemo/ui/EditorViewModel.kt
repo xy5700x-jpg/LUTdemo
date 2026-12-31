@@ -341,7 +341,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     /**
      * 用户从「导入 RAW」选择文件：先确认确实是 RAW 容器，再走和普通图片相同的加载流程。
-     * （加载内部会走 RawLoader 解析元数据并提取内嵌预览）
+     * （加载内部会走 RawLoader 解析元数据并优先原生解码）
      */
     fun onRawSelected(uri: Uri) {
         viewModelScope.launch {

@@ -4,7 +4,7 @@
 
 同时提供一整套移动端修图工作流：**风格配方**（一键完整风格）、**参考图追色**、**局部蒙版**（线性渐变 / 径向 / 画笔）、**细节**（锐化 / 清晰度 / 去雾 / 降噪）、**胶片氛围**（辉光 / 漏光 / 柔焦 / 色差）、**裁剪 / 拉直 / 透视矫正**、**修复笔**、**留白画框 + EXIF 文字**、**命名快照**、**草稿自动保存**、**预设 / 分享包 zip 导入导出**、**白平衡吸管**、**RGB 直方图**、**撤销 / 重做**、**长按看原图**、**批量套用 / 导出**、**Gemini AI 自动修图**、**RAW 导入**（DNG / ARW / CR2 / CR3 / NEF / RAF / ORF / RW2 等）、**崩溃日志**。
 
-当前版本**不包含**相机通信、联机拍摄、非 DNG RAW 的原生解拜耳（DNG 已原生解拜耳）、视频 LUT、云端同步、Ultra HDR（后续可接索尼 A7C 无线传输的 JPG）。
+当前版本**不包含**相机通信、联机拍摄、视频 LUT、云端同步、Ultra HDR（后续可接索尼 A7C 无线传输的 JPG）。
 
 ---
 
@@ -27,7 +27,7 @@
 | 修复 | 本地克隆修复笔：点按污点自动从 2.6 倍半径外取样并羽化覆盖，可撤销 / 清空 | Snapseed 修复、Lightroom 移除（本地版） |
 | LUT | **29 个内置风格**（胶片 / 电影 / 日系 / 氛围 / 黑白 五类，分类筛选 + 当前照片缩略图）、LUT 强度、导入 .cube | 3D LUT 工具、VSCO 滤镜 |
 | 水印 | 自定义文字 / EXIF 模板，颜色、透明度、字号、边距、位置（左上 / 右上 / 左下 / 右下 / 居中） | Snapseed 文字、Dazz 日期水印 |
-| 导入 RAW | 支持 **DNG / ARW / CR2 / CR3 / NEF(NRW) / RAF / ORF / RW2 / PEF / SRW** 等常见 RAW；**DNG 原生解码**（CFA 拜耳去马赛克 / 3 通道 LinearRaw、无损 JPEG、线性化表、色彩矩阵），其它 RAW 解析容器元数据（机型 / 镜头 / 光圈 / 快门 / ISO / 焦距 / 时间）并提取内嵌最高分辨率 JPEG 预览 | Lightroom 移动版 RAW 导入 |
+| 导入 RAW | 支持 **DNG / ARW / CR2 / CR3 / NEF(NRW) / RAF / ORF / RW2 / PEF / SRW** 等常见 RAW；**LibRaw 原生解拜耳到传感器全分辨率**——索尼全系 ARW（未压缩 / ARW2 12bit 压缩 / ARQ 无损压缩 / Compression 6 无损 JPEG / 压缩类型 32766 的 ARW6）以及 DNG、CR2/CR3、NEF、RAF、ORF、RW2 等；自研纯 Kotlin DNG 解码器作为 DNG 兜底，都失败时才回退内嵌最高分辨率 JPEG 预览 | Lightroom 移动版 RAW 导入 |
 
 预览与导出：
 
@@ -51,13 +51,19 @@
 | AGP | 8.5.2 |
 | Gradle | 8.7（仓库已带 wrapper） |
 | JDK | 17 |
+| NDK | 26.3.11579264（r26d，编译 LibRaw 原生库） |
+| CMake | 3.22.1（Android SDK 自带版本） |
 
-依赖只有 Compose（BOM 2024.09.03）、`androidx.exifinterface`、`kotlinx-serialization-json`，
-**没有任何第三方图像处理 SDK**：3D LUT、曲线、混色、分级、颗粒、DNG 无损 JPEG 解码 / 去马赛克 / 色彩矩阵、RAW 容器解析全部是自研实现。
+依赖只有 Compose（BOM 2024.09.03）、`androidx.exifinterface`、`kotlinx-serialization-json`。
+调色 / 修图 / 导出 / 自研 DNG 解码全部是自研实现；唯一的原生组件是 RAW 解码用的 **LibRaw 0.23.0**（源码随仓库放在 `app/src/main/cpp/libraw/`，LGPL 2.1 / CDDL 双许可），编译成 `liblutraw.so` 通过 JNI 调用，不依赖任何第三方图像处理 SDK 或预编译二进制。
 
 ## 3. 构建与运行
 
-1. 用 Android Studio 打开本目录，或命令行：
+1. 首次构建需要 NDK 26.3.11579264 与 CMake 3.22.1（Android Studio 会按提示安装，命令行可执行）：
+   ```bash
+   sdkmanager "ndk;26.3.11579264" "cmake;3.22.1"
+   ```
+   然后打开本目录或用命令行构建（会自动编译 `app/src/main/cpp` 里的 LibRaw + JNI 并打进三个 ABI）：
    ```bash
    ./gradlew :app:assembleDebug
    ./gradlew :app:testDebugUnitTest   # 纯 JVM 单元测试，不需要模拟器
@@ -71,7 +77,7 @@
 处理顺序（与 Lightroom 的调整顺序基本一致）：
 
 ```
-解码 + EXIF 旋正（DNG：原生解拜耳 / LinearRaw + 色彩矩阵；其它 RAW：提取内嵌最高清 JPEG 预览）
+解码 + EXIF 旋正（RAW：LibRaw 原生解码到传感器全分辨率；DNG 仍有自研兜底；都失败才用内嵌 JPEG 预览）
   → 修复笔（源图坐标，局部克隆）
   → 几何变换：裁剪 → 拉直（cover 放大）→ 透视矫正 → 90° 旋转 / 翻转
   → 3D LUT（浮点三线性插值 + 强度混合）
@@ -88,9 +94,9 @@
 实现要点：
 
 - **尽量无损的全链路**：
-  - **导入**：DNG 直接解原始数据（CFA 拜耳去马赛克 / LinearRaw 三通道），JPG / PNG 等按原图分辨率解码，不做 `inSampleSize` 采样；预览才限 1440px。
+  - **导入**：RAW（索尼 ARW 全系列、DNG、CR2/CR3、NEF、RAF、ORF、RW2 等）由 LibRaw 直接解传感器原始数据并去马赛克到**传感器全分辨率**（预览走半尺寸加速）；DNG 还有自研 `DngDecoder` 兜底；JPG / PNG 等按原图分辨率解码，不做 `inSampleSize` 采样；预览才限 1440px。
   - **调色**：色调表（`ToneLutBuilder.buildFloat`，4097 级浮点表）、LUT 三线性插值、ColorOps（饱和度 / HSL / 分级）、漏光 / 颗粒 / 暗角 / 局部蒙版全部在 `FloatArray`（0..1）上计算（`FloatColorPipeline`），中间不落 8bit；整段流程只在最后量化一次，并叠加 8×8 Bayer 有序抖动避免渐变断层。
-  - **导出**：未做任何编辑（`EditParams.isIdentity`）且原图是 JPG / PNG、导出格式一致、勾选保留 EXIF 时，直接把原文件字节复制到相册（保留原文件名以外的全部字节，含 EXIF / ICC），结果标记 `losslessCopy`；有编辑时按原分辨率加载并渲染，只有全尺寸解码真的抛出 `OutOfMemoryError` 才退到长边 2048 重新解码，并在界面明确提示「已降采样保存」。
+  - **导出**：未做任何编辑（`EditParams.isIdentity`）且原图是 JPG / PNG、导出格式一致、勾选保留 EXIF 时，直接把原文件字节复制到相册（保留原文件名以外的全部字节，含 EXIF / ICC），结果标记 `losslessCopy`；有编辑或 RAW 时按原分辨率加载并渲染：RAW 由 LibRaw 全尺寸解码，全尺寸失败（通常为内存不足）自动退回半尺寸并提示「已降采样保存」；普通图片只有全尺寸解码真的抛出 `OutOfMemoryError` 才退到长边 2048 重新解码并提示。
   - **格式提示**：JPEG 本身有损（即使质量 100）；需要数学上无损请导出 PNG（无编辑同格式时 PNG 同样走原文件字节复制）。
 - **逐通道色调阶段烘焙成 3 张 4097 级浮点表**（`ToneLutBuilder`）：所有只与单通道取值有关的处理（含色调曲线）在渲染前只算一次，逐像素只需三次浮点查表 + 线性插值，滑块实时预览几乎无额外开销。
 - **曲线求值**采用单调三次 Hermite 插值（Fritsch–Carlson，`CurveMath`），控制点之间不会过冲，拖动平滑。
@@ -102,7 +108,7 @@
 - **几何变换**（`GeometryTransformer`）：裁剪矩形归一化保存；拉直按旋转后覆盖画幅计算放大倍率；透视用 `Matrix.setPolyToPoly` 四点映射，越界区域自然裁掉不露黑边。
 - **修复笔**（`HealProcessor`）：每个修复点只读写局部小块，先快照源区域再羽化混合，目标与源重叠时不会「自己污染自己」。
 - **参考图追色**（`ColorMatcher`）：参考图解码到 96px 统计均值 / 亮度标准差 / 平均饱和度，按亮度比推曝光（EV）、按 R-B 差推色温、按 G 偏差推色调、按标准差比推对比度、按饱和度比推饱和度，结果全部夹到 ±100。
-- **RAW 解析**：DNG 由 `DngDecoder` 直接解原始数据——`LosslessJpegDecoder` 纯 Kotlin 解 SOF3 无损 JPEG（单分量 CFA 与 3 分量交织 LinearRaw，2..16bit），支持 Strip / Tile、未压缩 8/16bit、`LinearizationTable`、`DefaultCropSize`、`BlackLevel` / `WhiteLevel`、`AsShotNeutral` / `AsShotWhiteXY`、`ColorMatrix1/2` / `ForwardMatrix1/2` 双光源插值、`CameraCalibration`、`AnalogBalance`、`BaselineExposure`，按 DNG 规范做 Bradford 色适应到 D50，CFA 用 Malvar-He-Cutler 5×5 去马赛克。其它 RAW 由 `RawContainer` 解析容器元数据：TIFF 系（CR2 / NEF / ARW / ORF / RW2 / PEF / SRW）走 IFD 树；CR3 解 ISO BMFF 里的 `CMT1` / `CMT2`；RAF 的拍摄参数由内嵌预览 JPEG 的 EXIF 补齐；预览统一按 JPEG 段结构扫描，挑最大的一张 8bit 基线 / 扩展 / 渐进 JPEG（SOF3 无损数据段会被跳过），25MB 的 ARW 在桌面 JVM 约 30ms。
+- **RAW 解析**：Android 端由 `NativeRaw` 通过 JNI 调内置的 **LibRaw 0.23.0**（`app/src/main/cpp/libraw/`，`-O2` 编译成 `liblutraw.so`，仅 `-O2`/`-w`，覆盖 arm64-v8a / armeabi-v7a / x86_64）做完整原生解码：`open_file` → `unpack`（按索尼 ARW1/ARW2/ARQ/Compression 6/32766 ARW6 等各自解码器）→ `dcraw_process`（AHD 去马赛克、相机白平衡、色彩矩阵、sRGB gamma）→ 8bit RGB 直写 ARGB_8888 Bitmap（`AndroidBitmap_lockPixels` 零拷贝，不经过 Java 堆）；随后释放 LibRaw 内部缓冲。DNG 的纯 Kotlin 兜底路径（`DngDecoder` + `LosslessJpegDecoder`）支持 CFA 拜耳与 3 通道 LinearRaw、未压缩 8/16bit 与 SOF3 无损 JPEG、Strip / Tile、`LinearizationTable`、`BlackLevel` / `WhiteLevel`、`DefaultCropSize`、DNG 规范色彩解算与 Malvar-He-Cutler 去马赛克。元数据仍由 `RawContainer` 解析（TIFF 系走 IFD 树；CR3 解 ISO BMFF 的 `CMT1` / `CMT2`；RAF 由内嵌预览 EXIF 补齐）；最后兜底的内嵌预览按 JPEG 段结构扫描最大 8bit JPEG。
 
 ## 5. 内置风格配方
 
@@ -216,9 +222,17 @@ python3 tools/generate_luts.py --check
 
 ## 7. RAW 支持
 
-Android 系统没有开放 RAW 解拜耳 API，第三方解拜耳库又多是带 JNI 的大型原生库；本模块的 DNG 解码器、无损 JPEG 解码器、RAW 容器解析全部是纯 Kotlin 自研实现（`core/raw/`，**不引入任何新依赖**）。
+RAW 解码分三层，优先级从高到低：
 
-**DNG 原生解码**（`DngDecoder` + `LosslessJpegDecoder`）
+1. **LibRaw 原生解码（JNI，主力）**：`app/src/main/cpp/` 内置 **LibRaw 0.23.0**（master 快照 `b2065d2`，裁剪后的源码约 2.4MB）编译为 `liblutraw.so`。直接解传感器原始数据 → AHD 去马赛克 → 相机白平衡 / 色彩矩阵 / sRGB → 8bit RGB 写入 ARGB_8888 Bitmap（`AndroidBitmap_lockPixels` 零拷贝）。覆盖：
+   - **索尼 ARW 全系列**：未压缩 14bit、ARW2 8/12bit 压缩（Compression 32767）、ARQ 无损压缩、Compression 6 无损 JPEG、2025 年起的 Compression 32766 轻量压缩（ARW6，`sony_arw6_load_raw`）
+   - **DNG**（含 iPhone ProRAW、Lightroom 转出的线性 DNG）、**佳能 CR2 / CR3**、**尼康 NEF / NRW**、**富士 RAF**、**奥林巴斯 / OM SYSTEM ORF**、**松下 RW2**、**宾得 PEF**、**三星 SRW** 等 LibRaw 支持的格式
+2. **自研纯 Kotlin DNG 解码器**（`DngDecoder` + `LosslessJpegDecoder`）：LibRaw 失败时兜底 DNG
+3. **内嵌最高分辨率 JPEG 预览**：前两层都失败时的最后兜底（容器元数据始终由 `RawContainer` 解析）
+
+**原生解码参数**：`use_camera_wb=1`（相机白平衡）、`output_color=1`（sRGB）、`output_bps=8`、`user_qual=3`（AHD 去马赛克）、`user_flip=-1`（按相机方向自动旋正）；预览传 `half_size=1`（长边约全尺寸一半，再按需缩到 1440px），导出按传感器全分辨率。`nativePrepare` 完成后立即释放 LibRaw 内部缓冲，只保留最终 RGB 图像，降低随后分配 Bitmap 的峰值内存。
+
+**自研 DNG 兜底能力**（`DngDecoder` + `LosslessJpegDecoder`）
 
 | 能力 | 说明 |
 | --- | --- |
@@ -230,37 +244,40 @@ Android 系统没有开放 RAW 解拜耳 API，第三方解拜耳库又多是带
 | 去马赛克 | Malvar-He-Cutler 5×5；非 RGGB 排列自动求偏移平移 |
 | 方向 / 预览 | TIFF Orientation 1..8 由 `RawLoader` 旋正；预览按 2 的幂因子盒式降采样（CFA 块内按颜色分别平均，LinearRaw 块内逐通道平均），全尺寸导出不采样 |
 
-**其它 RAW 容器**
+**内嵌预览与元数据（兜底路径）**
 
 | 系列 | 格式 | 元数据来源 | 预览来源 |
 | --- | --- | --- | --- |
-| 开放 / TIFF 系 | DNG（回退路径）、CR2、NEF / NRW、ARW、ORF、RW2、PEF、SRW 等 | TIFF IFD + Exif IFD（DNG 额外读 `DefaultCropSize`） | 整文件扫描最大内嵌 JPEG |
+| 开放 / TIFF 系 | DNG、CR2、NEF / NRW、ARW、ORF、RW2、PEF、SRW 等 | TIFF IFD + Exif IFD（DNG 额外读 `DefaultCropSize`） | 整文件扫描最大内嵌 JPEG |
 | 佳能 CR3 | CR3（ISO BMFF） | `moov` 内 `CMT1`（IFD0）与 `CMT2`（Exif IFD） | 整文件扫描最大内嵌 JPEG |
 | 富士 RAF | RAF | 内嵌预览 JPEG 的 EXIF（没有时留空） | 整文件扫描最大内嵌 JPEG |
 
 **工作方式**
 
-1. 「导入 RAW」走 SAF 文件选择器（`*/*`，兼容各家文件管理器对 RAW MIME 的差异），文件先复制到应用缓存临时目录再 mmap，解析完立即删除，不需要存储权限。
-2. 元数据：机型、镜头、光圈、快门、ISO、焦距、拍摄时间、方向。DNG 原生解码成功时预览区下方显示 `RAW · DNG · 原生解码 W×H`；走内嵌预览时显示 `RAW · 类型 · 画幅 W×H · 内嵌预览 W×H`。
-3. 预览：DNG 先尝试原生解码（预览长边 1440px 级别，按 2 的幂因子降采样）；失败或其它 RAW 则扫描文件里所有结构完整的 8bit JPEG（基线 / 扩展 / 渐进），按 SOF 像素数从大到小依次尝试解码，第一张能解码的作为编辑底图；像素方向优先取预览 JPEG 自带的 EXIF Orientation，没有 EXIF 时取 RAW 容器的方向。
-4. 导出：DNG 重新按原分辨率原生解码走完整调色管线；其它 RAW 重新提取同尺寸预览走完整管线。导出 JPEG 时，如果源图 EXIF 读不到（RAW 容器），就用解析出的拍摄参数补齐 `Make / Model / LensModel / FNumber / ExposureTime / ISO / FocalLength / DateTimeOriginal`（`ExifInterface` 对 `FNumber` / `ExposureTime` 要求十进制字符串，代码里专门做了小数格式化）。
-5. 导出/预览共用 `RawLoader.load(maxSize)`：预览 1440px；导出传 `null` 表示不采样，只有全尺寸解码 OOM 才退到长边 2048 并提示降采样。
+1. 「导入 RAW」走 SAF 文件选择器（`*/*`，兼容各家文件管理器对 RAW MIME 的差异），文件先复制到应用缓存临时目录，解析完立即删除，不需要存储权限。
+2. 元数据：机型、镜头、光圈、快门、ISO、焦距、拍摄时间、方向由 `RawContainer` 读取（TIFF IFD / CR3 CMT / RAF 内嵌 EXIF），与原生解码结果合并。
+3. 预览：`NativeRaw.decode(halfSize=true)` 半尺寸原生解码 → 缩放到长边 1440px：Sony ARW 6000×4000 的预览来自 3012×2012 半尺寸，而不是 1616×1080 的机内预览；LibRaw 失败时 DNG 尝试自研解码，再失败才扫描内嵌 JPEG。原生解码的方向由 LibRaw 自动旋正，`RawInfo` 直接标记 `原生解码`。
+4. 导出：`RawLoader.load(maxSize=null)` 让 LibRaw 按传感器全分辨率解码；全尺寸失败（通常为内存不足）自动退回半尺寸，`RawInfo.downscaled=true`，导出提示「内存不足，已降采样保存」。DNG 回退自研解码，最后才用内嵌预览。
+5. 导出 JPEG 时，如果源图 EXIF 读不到（RAW 容器），就用解析出的拍摄参数补齐 `Make / Model / LensModel / FNumber / ExposureTime / ISO / FocalLength / DateTimeOriginal`（`ExifInterface` 对 `FNumber` / `ExposureTime` 要求十进制字符串，代码里专门做了小数格式化）。
 
 **实测样本**（真实文件仅本地验证、不提交到仓库）
 
 | 样本 | 结果 |
 | --- | --- |
-| iPhone 11 DNG（Lightroom 6.3.1 由 HEIC 转换，19MB） | SubIFD 为主图：LinearRaw 3 通道 8bit、208×208 Tile 无损 JPEG ×300、LinearizationTable 256 级、ColorMatrix1 + AsShotWhiteXY；原生解码 4032×3024（桌面 JVM 约 0.9s）、预览 2016×1512（约 0.75s），色彩与 dcraw 参考一致 |
-| Leica M8 DNG（10MB） | 165 条 Strip 8bit 未压缩 CFA + LinearizationTable + AsShotNeutral + Standard Light A 标定；按规范做光源色适应后输出 3916×2634（裁剪自 3920×2638），色彩与 dcraw 参考一致 |
+| Sony NEX-VG900 ARW（25MB，Compression 32767 / ARW2） | LibRaw 原生解码 **6024×4024**（桌面 JVM 全尺寸约 1.6s、半尺寸 3012×2012 约 0.25s）；机身内嵌预览只有 1616×1080，原生解码像素数是其约 14 倍，树叶与栅栏阴影细节完整保留，画面与机内预览 / dcraw 一致 |
+| Canon EOS 400D CR2（9MB） | 原生解码 3906×2602，flip=3 自动旋正 |
+| Nikon D3S NEF（11MB） | 原生解码 4284×2844 |
+| iPhone 11 DNG（Lightroom 6.3.1 由 HEIC 转出，19MB） | LibRaw 与自研 `DngDecoder` 均可解：4032×3024（flip=6 后 3024×4032），色彩与 dcraw 参考一致 |
+| Leica M8 DNG（10MB） | LibRaw 与自研 `DngDecoder` 均可解：3916×2634（自研路径按 DNG 规范做光源色适应），色彩与 dcraw 一致 |
 | 合成夹具（`tools/make_test_dng.py`） | CFA 未压缩 / 无损 JPEG predictor 1/4；LinearRaw 3 通道 8bit + 线性化表 + Tile 3 分量无损 JPEG（三个分量各用不同的 Huffman 表）；均与 dcraw 交叉验证一致 |
-| 其它 RAW（ARW / CR2 / CR3 / NEF / RAF 等） | 元数据与内嵌预览提取沿用 v2.2 逻辑（Sony ARW 扫描 32ms，Canon CR2 / Nikon NEF / Canon CR3 元数据与预览尺寸见 v2.2 记录） |
 
 **边界**
 
-- DNG 原生解码覆盖常见的 2×2 CFA 与 3 通道 LinearRaw、Compression 1/7、8–16bit 无损 JPEG；遇到其它 Photometric（如 4 通道、浮点）、其它压缩、非 2×2 CFA 等情况会返回失败并**回退到内嵌 JPEG 预览**（不会白屏）。
-- 非 DNG 的 RAW（ARW / CR2 / CR3 / NEF / RAF / ORF / RW2 等）仍是「容器解析 + 内嵌预览」，不做原生解拜耳：色彩观感来自机内渲染，分辨率受预览限制（例如部分 ARW 只内嵌 1616×1080）。
-- 少量 RAW 转换工具导出的 DNG 如果既无法原生解码又没有内嵌 JPEG 预览，会提示「无法解析该 RAW 文件」。
-- Sigma X3F 未找到标准 JPEG 预览时同样会提示无法解析。
+- LibRaw 是成熟的开源 RAW 解码库（dcraw 系），索尼各代 ARW 变体的解码器都在其中；但手头真实样本只覆盖 NEX-VG900 的 ARW2，其余 ARW 变体（ARQ / Compression 6 / 32766 ARW6）依赖 LibRaw 0.23.0 的实现，未逐一拿真机文件目检。
+- LibRaw 无法解码的文件（极新机型、损坏 / 裁剪过的文件、部分特殊格式）会依次回退自研 DNG 解码 / 内嵌 JPEG 预览；连内嵌预览都没有时会提示「无法解析该 RAW 文件」。
+- 原生解码输出为 LibRaw 处理后的 8bit sRGB（单次量化，AHD 去马赛克、相机白平衡、sRGB 色彩空间）；之后进入浮点调色管线时只在末段再量化一次并加抖动。它不等于「保留 16bit 线性传感器原始值」的摄影后期管线；导出 JPEG 本身仍是有损编码，要数学无损请导出 PNG。
+- 预览是半尺寸解码后再缩放，导出是传感器全分辨率；24MP 以上全尺寸解码在内存较小的手机上可能触发半尺寸回退（并提示降采样）。
+- Sigma X3F 若 LibRaw / 内嵌预览都读不出会提示无法解析。
 - RAW 不支持批量导出（系统 Photo Picker 不会列出 RAW），也不支持参考图追色直接选 RAW。
 
 ## 8. 手工测试清单
@@ -289,8 +306,8 @@ Android 系统没有开放 RAW 解拜耳 API，第三方解拜耳库又多是带
 22. 「预设」→「导出分享包 zip」/「导入分享包 zip」：换一台设备（或清数据后）导入应自动带上 LUT；未打包 LUT 时只恢复参数。
 23. 调色后直接杀掉 App 再启动 → 弹出「恢复上次的编辑？」，点「恢复」应回到上次的参数与图片；点「放弃」不再提示。
 24. 全部新参数组合后导出 24MP 大图，确认无 OOM、耗时在数秒级、预览与导出观感一致；导出成功后相册里的图片尺寸应等于原图分辨率（而不是 1440px）。
-25. 「导入 RAW」→ 在系统文件选择器选一个 `.dng` / `.arw` / `.cr2` / `.cr3` / `.nef` / `.raf` 文件 → 预览区下方出现 `RAW · 类型 · 原生解码 / 内嵌预览` 与机型 / 镜头 / 光圈 / 快门 / ISO 摘要；DNG 应显示 `原生解码 4032×3024` 之类真实画幅；套用一个 LUT 并导出 JPG，在相册查看导出图的 EXIF 是否带拍摄参数且分辨率等于原图；通过「导入 RAW」选一个 JPG 或 `.cube` 应提示「请选择 RAW 文件」。
-26. 无损链路：选一张 JPG，**不做任何调整**直接导出 JPG / 选「保留 EXIF」→ 提示「未做编辑，原图无损复制，未重新压缩」，导出文件字节数应与原图一致（或极接近，视 MediaStore 命名）；同一张图切到 PNG 导出则是重新编码的 PNG；随便拉一下曝光再导出 JPG → 按原图分辨率重新渲染。对一张 12MP DNG 不做调整导出 JPG → 提示无损复制不适用于 RAW，会原生解码按原分辨率导出；若设备内存不足会提示「内存不足，已降采样保存」。
+25. 「导入 RAW」→ 在系统文件选择器选一个索尼 `.arw`（以及 `.dng` / `.cr2` / `.cr3` / `.nef` / `.raf`）→ 预览区下方显示 `RAW · 类型 · 原生解码 W×H`（如 ARW 应为 6024×4024 等比原图尺寸，而不是 1616×1080 的内嵌预览尺寸；预览本身显示为 1440px 级别的位图）与机型 / 镜头 / 光圈 / 快门 / ISO 摘要；套用一个 LUT 并导出 JPG，在相册查看导出图的 EXIF 是否带拍摄参数、分辨率是否等于传感器全画幅（内存不足时提示「已降采样保存」）；通过「导入 RAW」选一个 JPG 或 `.cube` 应提示「请选择 RAW 文件」。
+26. 无损链路：选一张 JPG，**不做任何调整**直接导出 JPG / 选「保留 EXIF」→ 提示「未做编辑，原图无损复制，未重新压缩」，导出文件字节数应与原图一致（或极接近，视 MediaStore 命名）；同一张图切到 PNG 导出则是重新编码的 PNG；随便拉一下曝光再导出 JPG → 按原图分辨率重新渲染。对一张 12MP DNG / ARW 不做调整导出 JPG → 提示无损复制不适用于 RAW，会原生解码按原分辨率导出；若设备内存不足会提示「内存不足，已降采样保存」。
 
 ## 9. 代码结构
 
@@ -304,8 +321,9 @@ core/
 │   ├── RawContainer.kt          // 纯 Kotlin：RAW 类型识别 / TIFF IFD / CR3 CMT / JPEG 预览扫描与提取
 │   ├── DngDecoder.kt            // 纯 Kotlin：DNG 原生解码（IFD/SubIFD、CFA/LinearRaw、去马赛克、色彩矩阵、降采样预览）
 │   ├── LosslessJpegDecoder.kt   // 纯 Kotlin：SOF3 无损 JPEG 解码（单分量 CFA / 3 分量 LinearRaw，2..16bit）
-│   ├── RawLoader.kt             // Android 层：缓存临时文件 mmap → DNG 原生解码 / 预览 → 合并 EXIF → 旋正
-│   └── RawInfo.kt               // 界面展示用 RAW 摘要（含原生解码标记）
+│   ├── NativeRaw.kt             // LibRaw JNI 桥接：原生解码（索尼 ARW 全系等）直写 Bitmap
+│   ├── RawLoader.kt             // Android 层：缓存临时文件 → LibRaw 原生解码 → DNG 兜底 → 内嵌预览兜底 → 合并 EXIF
+│   └── RawInfo.kt               // 界面展示用 RAW 摘要（含原生解码 / 降采样标记）
 ├── lut/                         // CubeLut / CubeLutParser / LutProcessor / BuiltInLuts（清单由脚本生成）
 ├── adjust/
 │   ├── ToneLutBuilder.kt        // 白平衡/曝光/影调/对比度/亮度/曲线 → 三通道 4097 级浮点表（附整数版兼容）
@@ -353,6 +371,11 @@ tools/
 ├── generate_luts.py             // 生成内置 LUT (.cube) 与 BuiltInLuts.kt，--check 可校验是否最新
 └── make_test_dng.py             // 生成 DNG 单测夹具（CFA 未压缩 / 无损 JPEG / LinearRaw 3 通道无损 JPEG），仅用标准库
 
+app/src/main/cpp/
+├── CMakeLists.txt               // 编译 LibRaw 全部源文件 + JNI 为 liblutraw.so
+├── native_raw.cpp               // JNI：nativeOpen / nativePrepare / nativeInfo / nativeRenderToBitmap / nativeClose
+└── libraw/                      // LibRaw 0.23.0（master b2065d2 精简源码，LGPL 2.1 / CDDL 双许可）
+
 ## 10. 性能与内存约定
 
 - 预览图长边限制 **1440px**（`ImageProcessManager.PREVIEW_MAX_SIZE`），滑块实时可接受；参数变化经 100ms 防抖后只渲染最新一次。
@@ -363,7 +386,7 @@ tools/
 - LUT 解析结果按路径缓存（`ConcurrentHashMap`），不会每次渲染都重新读文件。
 - 所有耗时操作在 `Dispatchers.IO` / `Dispatchers.Default`。
 - 撤销栈最多 60 步参数快照；450ms 内的连续参数变化合并成一步，避免拖动滑块刷爆内存。
-- RAW 加载会把原文件复制到临时目录再 mmap，解析完成即删；非 DNG 容器扫描按 256KB 分块做字节匹配，25MB 文件在桌面 JVM 约 30ms，手机端为数百毫秒级。DNG 原生解码在桌面 JVM 上 12MP 约 0.3–0.9s（CFA 未压缩最快，3 通道 LinearRaw 无损 JPEG 最慢），预览因降采样与全尺寸耗时接近（仍要解完母像素）。
+- RAW 加载会把原文件复制到临时目录，解析完成即删。LibRaw 原生解码在桌面 JVM（x86_64）上：24MP Sony ARW 全尺寸约 1.6s、半尺寸预览约 0.25s，12–17MP DNG/NEF/CR2 全尺寸约 0.7–0.9s；手机端为 2–5 倍耗时。`nativePrepare` 完成后立即释放 LibRaw 内部缓冲，JNI 直接把 8bit RGB 写进 Bitmap（零拷贝），预览半尺寸比内嵌预览分辨率高得多但耗时只多零点几秒。DNG 自研解码在桌面 JVM 上 12MP 约 0.3–0.9s。非原生容器扫描按 256KB 分块做字节匹配，25MB 文件约 30ms。
 
 ## 11. 水印模板占位符
 
@@ -407,13 +430,15 @@ tools/
 | `FloatColorPipelineTest` | 中性参数返回 null、与旧整数管线误差范围（最大 ≤10、平均 <1）、分条与整图逐像素一致、alpha 保留、平坦灰区抖动后量化级差 ≤2 |
 | `EditParamsIdentityTest` | 默认参数为 identity；调色 / 曲线 / HSL / 分级 / 细节 / 胶片 / 蒙版 / 几何 / 画框 / 水印 / 修复各类改动均判定为非 identity；边界（LUT 强度 0、空文字水印、无笔触画笔）仍为 identity |
 
-当前共 **177** 个 JVM 单元测试。DNG 夹具由 `python3 tools/make_test_dng.py app/src/test/resources/raw` 生成（仅标准库，已用 dcraw 交叉验证）。
+当前共 **176** 个 JVM 单元测试。DNG 夹具由 `python3 tools/make_test_dng.py app/src/test/resources/raw` 生成（仅标准库，已用 dcraw 交叉验证）。
+
+原生解码（LibRaw JNI）不在 JVM 单测里运行（宿主 JVM 没有 Android `.so` / `Bitmap`，`NativeRaw.isAvailable()` 会自动为 false 走回退路径）；验证方式是编译同一份 `native_raw.cpp` 成宿主机 `.so`，用真实样本跑通 `nativeOpen → nativePrepare → nativeInfo → nativeRenderToBitmap → nativeClose` 全链路：Sony NEX-VG900 ARW 6024×4024（1.6s）、半尺寸 3012×2012（0.25s）、iPhone 11 DNG 3024×4032（flip=6 旋正）、Leica M8 DNG 3920×2638、Nikon D3S NEF 4284×2844、Canon 400D CR2 3906×2602，像素均值与直接调用 LibRaw 一致；Android `.so` 在 CI 中按 arm64-v8a / armeabi-v7a / x86_64 三个 ABI 编译进 APK。
 
 ## 13. 边界与已知限制
 
-- 普通图片支持 JPG / PNG（WebP / HEIF 等能被系统解码的格式顺带可用，但未逐一测试）；RAW 支持见第 7 节：**DNG 原生解码**（2×2 CFA / 3 通道 LinearRaw、未压缩 / 无损 JPEG、8–16bit、Strip / Tile、LinearizationTable、DNG 规范色彩解算），其余 RAW 走内嵌 JPEG 预览。
-- DNG 不支持的分支会回退内嵌预览：非 2×2 CFA（如 4 通道、X-Trans）、浮点 / 其它压缩（JPEG XL、有损）、LinearRaw 非 3 通道等；这类 DNG 若又没有内嵌预览则会报无法解析。
-- 其它 RAW（ARW / CR2 / CR3 / NEF / RAF / ORF / RW2 等）的导出分辨率仍受内嵌预览限制（如部分 ARW 只有 1616×1080）；RAW 的镜头字段依赖容器 / 预览 EXIF，部分机型写在厂商 MakerNote 里读不到。
+- 普通图片支持 JPG / PNG（WebP / HEIF 等能被系统解码的格式顺带可用，但未逐一测试）；RAW 支持见第 7 节：**LibRaw 0.23.0 原生解码**（索尼 ARW 全系列：未压缩 / ARW2 / ARQ 无损 / Compression 6 / 32766 ARW6，以及 DNG、CR2/CR3、NEF、RAF、ORF、RW2 等），自研 DNG 解码器兜底，内嵌 JPEG 预览最后兜底。
+- 原生解码的边界：LibRaw 不支持的 RAW（极新机型 / 损坏文件 / 特殊格式）会依次回退自研 DNG 解码与内嵌 JPEG 预览，此时分辨率受内嵌预览限制（如部分 ARW 只有 1616×1080）；没有任何可用路径时提示「无法解析该 RAW 文件」。
+- 原生解码输出为 LibRaw 处理后的 8bit sRGB（单次量化）；RAW 的镜头字段依赖容器 / 预览 EXIF，部分机型写在厂商 MakerNote 里读不到。
 - 无损链路边界：浮点高精度只覆盖调色阶段（LUT / 色调 / 颜色 / 漏光 / 颗粒 / 暗角 / 局部蒙版 / 单次量化 + 抖动）；空间滤波（锐化 / 清晰度 / 去雾 / 降噪 / 辉光 / 柔焦 / 色差）、修复笔、水印、画框仍在 8bit 位图上处理。JPEG 导出本身是有损格式（质量 100 也经 DCT 量化），要完全无损请导出 PNG；无编辑同格式导出 JPG / PNG 时才走原文件字节复制（RAW 不适用，且未勾选保留 EXIF 时会重新编码以去掉 EXIF）。
 - 全尺寸导出若真的 OOM 会降级到长边 2048 并在提示里标明「已降采样保存」；若降级后仍失败会报错，不会静默输出低分辨率成片。
 - RAW 导入只能单张选择（系统 Photo Picker 不列出 RAW，所以不做多选批量）；草稿里的 RAW Uri 依赖系统授予的持久读权限，文件被移动 / 清理后草稿恢复会失败。

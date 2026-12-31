@@ -37,7 +37,7 @@ import java.util.concurrent.ConcurrentHashMap
  * → 空间细节 → 文字水印 → 画框 → 编码保存。
  *
  * 无损策略：未做任何编辑且导出格式与原图一致时直接复制原文件字节；
- * DNG 走原生解拜耳全分辨率渲染，其余 RAW 取容器内最高分辨率预览。
+ * RAW 由 LibRaw 原生解码到传感器全分辨率渲染（DNG 有自研兜底），都失败时才用内嵌预览。
  */
 class ImageProcessManager(private val context: Context) {
 
@@ -64,7 +64,7 @@ class ImageProcessManager(private val context: Context) {
 
     /**
      * 加载结果：编辑用的预览位图 + EXIF。
-     * 来源是 RAW 时 [rawInfo] 非空，界面据此显示 RAW 类型与内嵌预览尺寸。
+     * 来源是 RAW 时 [rawInfo] 非空，界面据此显示 RAW 类型与原生解码 / 内嵌预览尺寸。
      */
     data class LoadedImage(
         val bitmap: Bitmap,
@@ -195,7 +195,7 @@ class ImageProcessManager(private val context: Context) {
     /**
      * 加载图片用于编辑：解码到预览尺寸并按 EXIF 方向旋正，同时读取拍摄参数。
      *
-     * RAW 文件走 [RawLoader]：解析容器元数据并提取内嵌最高分辨率 JPEG 预览；
+     * RAW 文件走 [RawLoader]：解析容器元数据并优先 LibRaw 原生解码（索尼 ARW 全系等）；
      * 其它格式走系统 BitmapFactory（JPG / PNG / WebP / HEIF 等）。
      *
      * @throws IOException 无法解码时抛出
@@ -203,7 +203,7 @@ class ImageProcessManager(private val context: Context) {
     suspend fun loadForEditing(uri: Uri): LoadedImage = withContext(Dispatchers.IO) {
         if (RawLoader.isRaw(context.contentResolver, uri)) {
             val raw = RawLoader.load(context.contentResolver, uri, PREVIEW_MAX_SIZE)
-                ?: throw IOException("无法解析该 RAW 文件（DNG 解码失败且未找到可用的内嵌 JPEG 预览）")
+                ?: throw IOException("无法解析该 RAW 文件（原生解码失败且未找到可用的内嵌 JPEG 预览）")
             return@withContext LoadedImage(raw.bitmap, raw.exif, raw.info)
         }
         val exif = ExifReader.read(context, uri)
@@ -282,7 +282,9 @@ class ImageProcessManager(private val context: Context) {
         val decoded = withContext(Dispatchers.IO) {
             suspend fun load(maxSize: Int?): Bitmap? =
                 if (isRaw) {
-                    RawLoader.load(resolver, sourceUri, maxSize, mutable = true)?.bitmap
+                    val raw = RawLoader.load(resolver, sourceUri, maxSize, mutable = true)
+                    if (raw?.info?.downscaled == true) downscaled = true
+                    raw?.bitmap
                 } else {
                     BitmapLoader.decode(resolver, sourceUri, maxSize, mutable = true)
                 }

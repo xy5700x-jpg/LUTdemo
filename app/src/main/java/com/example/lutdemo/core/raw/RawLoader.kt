@@ -27,10 +27,14 @@ import kotlin.math.roundToInt
  * 而 RAW 解析需要在文件里来回定位 IFD 与 JPEG 段。临时文件放在应用私有缓存目录，
  * 解析完成即删除，不占长期空间，也不需要任何存储权限。
  *
- * DNG 会优先走 [DngDecoder] 原生解码（全画幅拜耳数据 → 去马赛克 → 色彩矩阵），
- * 不支持的 DNG 与其它厂商 RAW 则回退到内嵌最高分辨率 JPEG 预览。
+ * 解码顺序：
+ * 1. [NativeRaw]（LibRaw JNI）原生解码——索尼 ARW 全系列（未压缩 / ARW2 / ARQ 无损压缩）、
+ *    CR2 / CR3 / NEF / RAF / ORF / RW2 等直接解出传感器全分辨率；
+ * 2. DNG 走自研 [DngDecoder] 兜底；
+ * 3. 以上都失败时，回退到内嵌最高分辨率 JPEG 预览。
  *
- * 预览解码到 1440px，导出按原分辨率（长边上限与普通图片一致）。
+ * 预览用半尺寸原生解码（长边仍远高于内嵌预览），导出按传感器全分辨率解码；
+ * 全尺寸内存不足时自动退回半尺寸并标记 downscaled，由导出提示用户。
  */
 object RawLoader {
 
@@ -114,7 +118,12 @@ object RawLoader {
                 val metadata = runCatching { RawContainer.readMetadata(mapped, kind) }
                     .getOrElse { RawContainer.Metadata() }
 
-                // DNG：直接解拜耳原始数据，保留传感器全分辨率与线性精度
+                // LibRaw 原生解码：索尼 ARW（未压缩 / ARW2 12bit 压缩 / ARQ 无损压缩）以及
+                // CR2 / CR3 / NEF / RAF / ORF / RW2 等，直接解出传感器全分辨率
+                val native = decodeNative(temp, maxSize, mutable, kind, metadata)
+                if (native != null) return@withContext native
+
+                // DNG 兜底：自研解码器，覆盖 LibRaw 不可用或未支持的特殊 DNG
                 if (kind == RawContainer.Kind.DNG) {
                     val decoded = runCatching { DngDecoder.decode(mapped, maxSize) }.getOrNull()
                     if (decoded != null) {
@@ -199,6 +208,64 @@ object RawLoader {
         } finally {
             temp?.delete()
         }
+    }
+
+    /**
+     * 优先用 LibRaw 原生解码 RAW（JNI）。预览走半尺寸（长边仍为内嵌预览的数倍以上），
+     * 导出走传感器全分辨率；全尺寸失败（通常为内存不足）时自动退回半尺寸并标记 downscaled。
+     */
+    private fun decodeNative(
+        temp: File,
+        maxSize: Int?,
+        mutable: Boolean,
+        kind: RawContainer.Kind,
+        metadata: RawContainer.Metadata
+    ): RawLoaded? {
+        if (!NativeRaw.isAvailable()) return null
+        val preview = maxSize != null && maxSize > 0
+        val path = temp.absolutePath
+
+        var decoded = runCatching { NativeRaw.decode(path, halfSize = preview) }.getOrNull()
+        if (decoded == null && !preview) {
+            // 全尺寸失败（24MP 以上在部分机型可能内存不足）：退回半尺寸
+            decoded = runCatching { NativeRaw.decode(path, halfSize = true) }.getOrNull()
+        }
+        if (decoded == null) return null
+
+        var bitmap = decoded.bitmap
+        if (preview) {
+            val longest = maxOf(bitmap.width, bitmap.height)
+            if (longest > maxSize!!) {
+                val scale = maxSize.toFloat() / longest
+                val tw = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
+                val th = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(bitmap, tw, th, true)
+                if (scaled !== bitmap) bitmap.recycle()
+                bitmap = scaled
+            }
+        }
+        if (mutable && !bitmap.isMutable) {
+            val copy = bitmap.copy(Bitmap.Config.ARGB_8888, true)
+            if (copy != null) {
+                bitmap.recycle()
+                bitmap = copy
+            }
+        }
+        // LibRaw 已按相机方向自动旋正（user_flip = -1），这里方向直接视为 NORMAL
+        val info = RawInfo(
+            kind = kind.label,
+            rawWidth = decoded.rawWidth,
+            rawHeight = decoded.rawHeight,
+            previewWidth = bitmap.width,
+            previewHeight = bitmap.height,
+            nativeDecode = true,
+            downscaled = !preview && decoded.halfSize
+        )
+        return RawLoaded(
+            bitmap = bitmap,
+            exif = mergeExif(metadata, ExifInfo(orientation = ExifInterface.ORIENTATION_NORMAL)),
+            info = info
+        )
     }
 
     /** 用 SOF 里的尺寸算采样率，解码出 JPEG 预览字节 */

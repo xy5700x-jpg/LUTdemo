@@ -56,7 +56,7 @@ data class EditorUiState(
     val sourcePreview: Bitmap? = null,
     val processed: Bitmap? = null,
     val exif: ExifInfo? = null,
-    /** 当前图片来自 RAW 时的容器类型与内嵌预览信息；普通图片为 null */
+    /** 当前图片来自 RAW 时的容器类型与原生解码 / 内嵌预览信息；普通图片为 null */
     val rawInfo: RawInfo? = null,
     val params: EditParams = EditParams(),
     val lutPreviews: List<LutPreview> = emptyList(),

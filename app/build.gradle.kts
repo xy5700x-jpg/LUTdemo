@@ -8,13 +8,34 @@ plugins {
 android {
     namespace = "com.example.lutdemo"
     compileSdk = 34
+    // 与 CI / 本地环境一致的 NDK（r26d）
+    ndkVersion = "26.3.11579264"
 
     defaultConfig {
         applicationId = "com.example.lutdemo"
         minSdk = 29          // Android 10
         targetSdk = 34
-        versionCode = 5
-        versionName = "2.3"
+        versionCode = 6
+        versionName = "2.4"
+
+        ndk {
+            // 覆盖真机主流 ABI；LibRaw 解码库按 ABI 分别打包
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
+        externalNativeBuild {
+            cmake {
+                // LibRaw 使用 C++ 异常（内存不足等错误路径）与静态 STL
+                arguments += listOf("-DANDROID_STL=c++_static")
+            }
+        }
+    }
+
+    // LibRaw 0.21.4 源码随仓库内置，交给 CMake 编译成 liblutraw.so
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     buildTypes {
