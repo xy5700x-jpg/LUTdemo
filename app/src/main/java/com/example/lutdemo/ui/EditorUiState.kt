@@ -17,6 +17,7 @@ import com.example.lutdemo.core.params.EditParams
 import com.example.lutdemo.core.params.RecentEdit
 import com.example.lutdemo.core.params.Snapshot
 import com.example.lutdemo.core.raw.RawInfo
+import com.example.lutdemo.ui.theme.ThemeMode
 
 /** 一个内置风格的预览（缩略图已套好该风格） */
 data class LutPreview(
@@ -153,6 +154,8 @@ data class EditorUiState(
     val copyright: String = "",
     val segmentStatus: String = "",
     val crashLog: String? = null,
+    /** 主题模式（跟随系统 / 浅色 / 深色），本机持久化 */
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     /** 一次性提示消息（Snackbar），消费后置空 */
     val message: String? = null
 ) {

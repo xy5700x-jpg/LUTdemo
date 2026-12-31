@@ -20,30 +20,35 @@ fun DetailSection(state: EditorUiState, viewModel: EditorViewModel) {
             label = "锐化",
             value = detail.sharpen,
             valueRange = 0f..100f,
+            defaultValue = 0f,
             onChange = { v -> viewModel.updateDetail { it.copy(sharpen = v) } }
         )
         AdjustSlider(
             label = "清晰度",
             value = detail.clarity,
             valueRange = -100f..100f,
+            defaultValue = 0f,
             onChange = { v -> viewModel.updateDetail { it.copy(clarity = v) } }
         )
         AdjustSlider(
             label = "纹理",
             value = detail.texture,
             valueRange = -100f..100f,
+            defaultValue = 0f,
             onChange = { v -> viewModel.updateDetail { it.copy(texture = v) } }
         )
         AdjustSlider(
             label = "去雾",
             value = detail.dehaze,
             valueRange = -100f..100f,
+            defaultValue = 0f,
             onChange = { v -> viewModel.updateDetail { it.copy(dehaze = v) } }
         )
         AdjustSlider(
             label = "降噪",
             value = detail.denoise,
             valueRange = 0f..100f,
+            defaultValue = 0f,
             onChange = { v -> viewModel.updateDetail { it.copy(denoise = v) } }
         )
         Text(

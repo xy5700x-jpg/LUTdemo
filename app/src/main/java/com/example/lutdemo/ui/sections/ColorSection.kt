@@ -25,24 +25,28 @@ fun ColorSection(state: EditorUiState, viewModel: EditorViewModel) {
             label = "色温（冷 ←→ 暖）",
             value = adj.temperature,
             valueRange = -100f..100f,
+            defaultValue = 0f,
             onChange = { value -> viewModel.updateAdjustments { it.copy(temperature = value) } }
         )
         AdjustSlider(
             label = "色调（绿 ←→ 品红）",
             value = adj.tint,
             valueRange = -100f..100f,
+            defaultValue = 0f,
             onChange = { value -> viewModel.updateAdjustments { it.copy(tint = value) } }
         )
         AdjustSlider(
             label = "自然饱和度",
             value = adj.vibrance,
             valueRange = -100f..100f,
+            defaultValue = 0f,
             onChange = { value -> viewModel.updateAdjustments { it.copy(vibrance = value) } }
         )
         AdjustSlider(
             label = "饱和度",
             value = adj.saturation,
             valueRange = -100f..100f,
+            defaultValue = 0f,
             onChange = { value -> viewModel.updateAdjustments { it.copy(saturation = value) } }
         )
         Row(

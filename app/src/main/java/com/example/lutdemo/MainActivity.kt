@@ -11,7 +11,11 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.lutdemo.ui.EditorViewModel
 import com.example.lutdemo.ui.MainScreen
 import com.example.lutdemo.ui.theme.LutDemoTheme
 
@@ -31,12 +35,14 @@ class MainActivity : ComponentActivity() {
             requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         setContent {
-            LutDemoTheme {
+            val viewModel: EditorViewModel = viewModel()
+            val state by viewModel.state.collectAsState()
+            LutDemoTheme(mode = state.themeMode) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    MainScreen()
+                    MainScreen(viewModel)
                 }
             }
         }

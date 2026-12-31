@@ -232,7 +232,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
         // 上次崩溃日志（有的话弹窗展示）
         val app = getApplication<Application>()
-        _state.update { it.copy(crashLog = CrashReporter.last(app)) }
+        _state.update {
+            it.copy(
+                crashLog = CrashReporter.last(app),
+                themeMode = com.example.lutdemo.ui.theme.ThemePrefs.load(app)
+            )
+        }
         // 命名快照与未完成草稿
         _state.update { it.copy(snapshots = SnapshotStore.load(snapshotFile())) }
         // LUT 收藏 / 最近使用 + 最近编辑记录
@@ -1298,6 +1303,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun setWideGamut(value: Boolean) { _state.update { it.copy(wideGamut = value) } }
     fun setSoftProof(value: Boolean) { _state.update { it.copy(softProof = value) } }
     fun setCopyright(text: String) { _state.update { it.copy(copyright = text.take(200)) } }
+
+    /** 循环切换主题：跟随系统 → 浅色 → 深色 → 跟随系统，并持久化 */
+    fun cycleThemeMode() {
+        val next = when (_state.value.themeMode) {
+            com.example.lutdemo.ui.theme.ThemeMode.SYSTEM -> com.example.lutdemo.ui.theme.ThemeMode.LIGHT
+            com.example.lutdemo.ui.theme.ThemeMode.LIGHT -> com.example.lutdemo.ui.theme.ThemeMode.DARK
+            com.example.lutdemo.ui.theme.ThemeMode.DARK -> com.example.lutdemo.ui.theme.ThemeMode.SYSTEM
+        }
+        com.example.lutdemo.ui.theme.ThemePrefs.save(getApplication(), next)
+        _state.update { it.copy(themeMode = next) }
+        postMessage("主题：${next.label}")
+    }
 
     /** 一键智能蒙版：端侧模型 / 启发式生成权重 PNG，再挂到范围蒙版管线上 */
     fun createSegmentMask(target: SegmentClass) {

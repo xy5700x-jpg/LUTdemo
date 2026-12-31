@@ -5,6 +5,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -231,6 +234,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
     var showExportDialog by remember { mutableStateOf(false) }
     var showBatchDialog by remember { mutableStateOf(false) }
     var showExifDialog by remember { mutableStateOf(false) }
+    var showSummaryDialog by remember { mutableStateOf(false) }
     var showCompareDialog by remember { mutableStateOf(false) }
     var compareMode by remember { mutableStateOf(CompareMode.SPLIT) }
     val tool = state.activeTool
@@ -263,9 +267,19 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                TextButton(onClick = viewModel::undo, enabled = state.canUndo) { Text("撤销") }
-                TextButton(onClick = viewModel::redo, enabled = state.canRedo) { Text("重做") }
-                TextButton(onClick = viewModel::resetParams) { Text("重置") }
+                val titleBtnPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                TextButton(onClick = viewModel::cycleThemeMode, contentPadding = titleBtnPadding) {
+                    Text(
+                        when (state.themeMode) {
+                            com.example.lutdemo.ui.theme.ThemeMode.SYSTEM -> "随系统"
+                            com.example.lutdemo.ui.theme.ThemeMode.LIGHT -> "浅色"
+                            com.example.lutdemo.ui.theme.ThemeMode.DARK -> "深色"
+                        }
+                    )
+                }
+                TextButton(onClick = viewModel::undo, enabled = state.canUndo, contentPadding = titleBtnPadding) { Text("撤销") }
+                TextButton(onClick = viewModel::redo, enabled = state.canRedo, contentPadding = titleBtnPadding) { Text("重做") }
+                TextButton(onClick = viewModel::resetParams, contentPadding = titleBtnPadding) { Text("重置") }
             }
 
             // 操作按钮：按钮较多，用 FlowRow 自动换行（窄屏 / 大字体不会挤出屏幕）
@@ -326,7 +340,6 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 OutlinedButton(
                     onClick = {
                         batchOverride = null
-                        batchSettings = batchSettings
                         pickBatchRaw.launch(arrayOf("*/*"))
                     },
                     enabled = !state.batchRunning,
@@ -381,7 +394,11 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
 
             val original = state.original
             if (original == null) {
-                EmptyHint()
+                EmptyHint(onClick = {
+                    pickImage.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                })
             } else {
                 val processed = state.processed ?: original
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -439,6 +456,18 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                         )
                     }
                     ExifSummary(state.exif, onClick = { showExifDialog = true })
+                    val editSummary = com.example.lutdemo.core.params.EditSummary.of(state.params)
+                    Text(
+                        text = if (editSummary.isEmpty) "调整概览 · 尚未改动（原图）"
+                        else "调整概览 · 已改 ${editSummary.changedCount} 项（点击查看）",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (editSummary.isEmpty) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clickable { showSummaryDialog = true }
+                            .semantics { contentDescription = "查看当前调整概览" }
+                    )
                     state.aiSummary?.let { summary ->
                         Text(
                             text = "AI：$summary",
@@ -648,6 +677,57 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
         )
     }
 
+    // 调整概览：列出当前所有偏离默认的改动，可一键全部重置
+    if (showSummaryDialog) {
+        val summary = com.example.lutdemo.core.params.EditSummary.of(state.params)
+        AlertDialog(
+            onDismissRequest = { showSummaryDialog = false },
+            title = { Text("调整概览 · ${summary.changedCount} 项") },
+            text = {
+                if (summary.isEmpty) {
+                    Text(
+                        text = "当前没有任何改动，导出将直接复制原图（无损直出）。",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .height(320.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        summary.items.groupBy { it.category }.forEach { (category, items) ->
+                            Text(
+                                text = category,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            items.forEach { item ->
+                                Text(
+                                    text = "· ${item.detail}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (!summary.isEmpty) {
+                    TextButton(onClick = {
+                        showSummaryDialog = false
+                        viewModel.resetParams()
+                    }) { Text("全部重置") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSummaryDialog = false }) { Text("关闭") }
+            }
+        )
+    }
+
     // 上次未完成的草稿：启动时询问是否恢复
     if (state.draftAvailable) {
         AlertDialog(
@@ -765,20 +845,31 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
 
 /** 没有选图时的占位提示 */
 @Composable
-private fun EmptyHint() {
+private fun EmptyHint(onClick: () -> Unit) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(220.dp),
+            .height(220.dp)
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = "选择图片开始修图" },
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = "点击「选择图片」或「导入 RAW」开始（支持 JPG / PNG / WebP / RAW）",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "点击这里选择图片开始",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "支持 JPG / PNG / WebP / RAW，也可用上方「导入 RAW」",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

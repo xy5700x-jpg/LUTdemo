@@ -15,8 +15,8 @@ android {
         applicationId = "com.example.lutdemo"
         minSdk = 29          // Android 10
         targetSdk = 34
-        versionCode = 10
-        versionName = "3.0"
+        versionCode = 11
+        versionName = "3.1"
 
         ndk {
             // 覆盖真机主流 ABI；LibRaw 解码库按 ABI 分别打包

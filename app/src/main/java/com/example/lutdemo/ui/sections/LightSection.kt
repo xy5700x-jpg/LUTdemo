@@ -38,6 +38,7 @@ fun LightSection(state: EditorUiState, viewModel: EditorViewModel) {
             label = "曝光",
             value = adj.exposure,
             valueRange = -100f..100f,
+            defaultValue = 0f,
             valueText = String.format(Locale.US, "%+.2f EV", adj.exposure / 100f * 2f),
             onChange = { value -> viewModel.updateAdjustments { it.copy(exposure = value) } }
         )
@@ -45,36 +46,42 @@ fun LightSection(state: EditorUiState, viewModel: EditorViewModel) {
             label = "对比度",
             value = adj.contrast,
             valueRange = -100f..100f,
+            defaultValue = 0f,
             onChange = { value -> viewModel.updateAdjustments { it.copy(contrast = value) } }
         )
         AdjustSlider(
             label = "高光",
             value = adj.highlights,
             valueRange = -100f..100f,
+            defaultValue = 0f,
             onChange = { value -> viewModel.updateAdjustments { it.copy(highlights = value) } }
         )
         AdjustSlider(
             label = "阴影",
             value = adj.shadows,
             valueRange = -100f..100f,
+            defaultValue = 0f,
             onChange = { value -> viewModel.updateAdjustments { it.copy(shadows = value) } }
         )
         AdjustSlider(
             label = "白色色阶",
             value = adj.whites,
             valueRange = -100f..100f,
+            defaultValue = 0f,
             onChange = { value -> viewModel.updateAdjustments { it.copy(whites = value) } }
         )
         AdjustSlider(
             label = "黑色色阶",
             value = adj.blacks,
             valueRange = -100f..100f,
+            defaultValue = 0f,
             onChange = { value -> viewModel.updateAdjustments { it.copy(blacks = value) } }
         )
         AdjustSlider(
             label = "亮度（旧版兼容）",
             value = adj.brightness,
             valueRange = -100f..100f,
+            defaultValue = 0f,
             onChange = { value -> viewModel.updateAdjustments { it.copy(brightness = value) } }
         )
         Text(
