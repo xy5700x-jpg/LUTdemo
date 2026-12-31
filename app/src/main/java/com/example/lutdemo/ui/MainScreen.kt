@@ -61,6 +61,9 @@ import com.example.lutdemo.ui.components.AdjustSlider
 import com.example.lutdemo.ui.components.ChipSelector
 import com.example.lutdemo.ui.components.CompareMode
 import com.example.lutdemo.ui.components.CompareView
+import com.example.lutdemo.core.ai.AiConfig
+import com.example.lutdemo.core.ai.AiProvider
+import com.example.lutdemo.ui.sections.AiSection
 import com.example.lutdemo.ui.sections.ColorSection
 import com.example.lutdemo.ui.sections.CurveSection
 import com.example.lutdemo.ui.sections.DetailSection
@@ -191,7 +194,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
     var showExifDialog by remember { mutableStateOf(false) }
     var showCompareDialog by remember { mutableStateOf(false) }
     var compareMode by remember { mutableStateOf(CompareMode.SPLIT) }
-    var tool by remember { mutableStateOf(EditorTool.PRESETS) }
+    val tool = state.activeTool
 
     Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { innerPadding ->
         Column(
@@ -253,7 +256,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 ) { Text("导入 LUT") }
 
                 OutlinedButton(
-                    onClick = viewModel::onAiRetouch,
+                    onClick = viewModel::openAiPanel,
                     enabled = !state.aiLoading,
                     contentPadding = actionPadding
                 ) { Text(if (state.aiLoading) "AI…" else "AI 修图") }
@@ -386,7 +389,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
             ChipSelector(
                 options = EditorTool.entries.map { it to it.label },
                 selected = tool,
-                onSelect = { tool = it }
+                onSelect = viewModel::setTool
             )
 
             when (tool) {
@@ -445,6 +448,8 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                         )
                     }
                 )
+
+                EditorTool.AI -> AiSection(state, viewModel)
             }
 
             Spacer(Modifier.height(24.dp))
@@ -575,37 +580,66 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
         )
     }
 
-    // Gemini Key 输入
-    if (state.showAiKeyDialog) {
-        var key by remember { mutableStateOf("") }
+    // AI 服务设置：Gemini 免费 Key 或任意 OpenAI 兼容端点（本地 Ollama / 自建网关等）
+    if (state.showAiSettings) {
+        var cfg by remember(state.aiConfig) { mutableStateOf(state.aiConfig) }
         AlertDialog(
-            onDismissRequest = viewModel::dismissAiKeyDialog,
-            title = { Text("填入 Gemini 免费 API Key") },
+            onDismissRequest = viewModel::dismissAiSettings,
+            title = { Text("AI 服务设置") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "到 aistudio.google.com 免费申请一个 Key，填一次即长期保存在本机，仅用于调用 Gemini 分析照片。",
-                        style = MaterialTheme.typography.bodySmall
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ChipSelector(
+                        options = AiProvider.entries.map { it to it.label },
+                        selected = cfg.provider,
+                        onSelect = { cfg = cfg.copy(provider = it) }
                     )
                     OutlinedTextField(
-                        value = key,
-                        onValueChange = { key = it },
-                        label = { Text("API Key") },
+                        value = cfg.apiKey,
+                        onValueChange = { cfg = cfg.copy(apiKey = it) },
+                        label = { Text("API Key（可留空以使用离线顾问）") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    OutlinedTextField(
+                        value = cfg.model,
+                        onValueChange = { cfg = cfg.copy(model = it) },
+                        label = { Text("模型名") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (cfg.provider == AiProvider.OPENAI_COMPATIBLE) {
+                        OutlinedTextField(
+                            value = cfg.baseUrl,
+                            onValueChange = { cfg = cfg.copy(baseUrl = it) },
+                            label = { Text("端点，如 http://10.0.2.2:11434/v1") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     Text(
-                        text = "免费额度每天上千次，每月修 20 张远远用不完。",
+                        text = if (cfg.provider == AiProvider.GEMINI) {
+                            "到 aistudio.google.com 免费申请 Key，存一次即可长期用；依次尝试 gemini-2.5-flash / 2.0-flash / 1.5-flash。" +
+                                "Key 只存本机，不随预设 / XMP / .cube 导出。"
+                        } else {
+                            "兼容任何 OpenAI /chat/completions 多模态端点（Ollama、LM Studio、vLLM、自建网关等）。" +
+                                "模型需支持图片输入；图片只传长边 1024px 的压缩预览，原图与 RAW 不上传。"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             },
             confirmButton = {
-                TextButton(onClick = { viewModel.submitAiKey(key) }) { Text("保存并修图") }
+                TextButton(onClick = { viewModel.saveAiSettings(cfg) }) { Text("保存") }
             },
             dismissButton = {
-                TextButton(onClick = viewModel::dismissAiKeyDialog) { Text("取消") }
+                Row {
+                    TextButton(onClick = viewModel::clearAiKey) { Text("清除") }
+                    TextButton(onClick = viewModel::dismissAiSettings) { Text("取消") }
+                }
             }
         )
     }

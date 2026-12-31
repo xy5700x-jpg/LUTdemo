@@ -15,8 +15,18 @@ import com.example.lutdemo.core.adjust.ColorMatcher
 import com.example.lutdemo.core.adjust.CurveMath
 import com.example.lutdemo.core.adjust.HealProcessor
 import com.example.lutdemo.core.adjust.WhiteBalancePicker
-import com.example.lutdemo.core.ai.AiKeyStore
-import com.example.lutdemo.core.ai.GeminiRetoucher
+import com.example.lutdemo.core.ai.AiApply
+import com.example.lutdemo.core.ai.AiConfig
+import com.example.lutdemo.core.ai.AiConfigStore
+import com.example.lutdemo.core.ai.AiEngine
+import com.example.lutdemo.core.ai.AiHistoryEntry
+import com.example.lutdemo.core.ai.AiHistoryStore
+import com.example.lutdemo.core.ai.AiImageEncoder
+import com.example.lutdemo.core.ai.AiProvider
+import com.example.lutdemo.core.ai.AiRequest
+import com.example.lutdemo.core.ai.AiResult
+import com.example.lutdemo.core.ai.AiTask
+import com.example.lutdemo.core.ai.AiVariant
 import com.example.lutdemo.core.export.CompareExporter
 import com.example.lutdemo.core.export.ExportSettings
 import com.example.lutdemo.core.export.ImageExporter
@@ -138,6 +148,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     /** LUT 收藏 / 最近使用 */
     private var lutPrefs = PresetPrefs()
 
+    /** AI 方案强度：套用前的参数快照 + 完整目标参数 */
+    private var aiBase: EditParams? = null
+    private var aiTarget: EditParams? = null
+
+    /** 同一张图 + 同一请求的短期结果缓存（60 秒内不重复调用模型，省免费额度） */
+    private var aiCacheKey: String = ""
+    private var aiCachedResult: AiResult? = null
+    private var aiCacheAt: Long = 0L
+
     /** 当前图片的文件名（命名模板 / 最近编辑用） */
     private var sourceName: String = ""
 
@@ -167,11 +186,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(snapshots = SnapshotStore.load(snapshotFile())) }
         // LUT 收藏 / 最近使用 + 最近编辑记录
         lutPrefs = PresetPrefsStore.load(prefsFile())
+        val aiConfig = AiConfigStore.load(app)
         _state.update {
             it.copy(
                 favoriteLutIds = lutPrefs.favoriteLutIds.toSet(),
                 recentLutIds = lutPrefs.recentLutIds,
-                recentEdits = RecentStore.load(recentFile())
+                recentEdits = RecentStore.load(recentFile()),
+                aiConfig = aiConfig,
+                aiHistory = AiHistoryStore.load(app)
             )
         }
         val draft = DraftStore.load(draftFile())
@@ -888,73 +910,195 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(showHistogram = !it.showHistogram) }
     }
 
-    // ---------------------------------------------------------------- AI 修图
+    // ---------------------------------------------------------------- AI 修图（AI 2.0）
+
+    /** 切换工具分页 */
+    fun setTool(tool: EditorTool) {
+        _state.update { it.copy(activeTool = tool) }
+    }
+
+    /** 顶部「AI 修图」：跳到 AI 分页；Gemini 且未配 Key 时顺带弹设置 */
+    fun openAiPanel() {
+        setTool(EditorTool.AI)
+        val config = _state.value.aiConfig
+        if (config.provider == AiProvider.GEMINI && !config.hasKey) {
+            _state.update { it.copy(showAiSettings = true) }
+        }
+    }
+
+    fun setAiTask(task: AiTask) {
+        _state.update { it.copy(aiTask = task) }
+    }
+
+    fun setAiInstruction(text: String) {
+        _state.update { it.copy(aiInstruction = text.take(200)) }
+    }
+
+    fun showAiSettings() {
+        _state.update { it.copy(showAiSettings = true) }
+    }
+
+    fun dismissAiSettings() {
+        _state.update { it.copy(showAiSettings = false) }
+    }
+
+    fun saveAiSettings(config: AiConfig) {
+        AiConfigStore.save(getApplication(), config)
+        aiCacheKey = ""
+        _state.update { it.copy(aiConfig = config, showAiSettings = false) }
+        postMessage("AI 设置已保存到本机（Key 不随预设导出）")
+    }
+
+    fun clearAiKey() {
+        AiConfigStore.clear(getApplication())
+        aiCacheKey = ""
+        _state.update { it.copy(aiConfig = AiConfig(), showAiSettings = false) }
+        postMessage("已清除 AI Key 与端点配置")
+    }
+
+    fun clearAiHistory() {
+        AiHistoryStore.clear(getApplication())
+        _state.update { it.copy(aiHistory = emptyList()) }
+        postMessage("AI 历史已清空")
+    }
+
+    /** 一键自动修图（旧入口保留，AI 面板内也能点） */
+    fun onAiRetouch() = runAi(AiTask.AUTO, "", autoApply = true)
+
+    /** 点快捷 chip：按指令修图并直接套用第一套方案 */
+    fun runQuickInstruction(text: String) {
+        _state.update { it.copy(aiTask = AiTask.INSTRUCTION, aiInstruction = text) }
+        runAi(AiTask.INSTRUCTION, text, autoApply = true)
+    }
 
     /**
-     * AI 自动修图入口：
-     * - 没配 Key → 弹窗让用户填（免费 Key，存本地）
-     * - 有 Key → 分析当前照片并直接套用推荐参数 + 推荐 LUT
+     * 跑一次 AI 分析。
+     *
+     * 云端可用 → 只上传 1024px 预览，模型回参数 JSON；
+     * 没配 Key / 网络失败 → 自动降级到离线统计顾问，功能不空白；
+     * 同一张图 + 同一请求 60 秒内复用缓存，不浪费免费额度。
      */
-    fun onAiRetouch() {
-        if (previewSource == null) {
+    fun runAi(
+        task: AiTask = _state.value.aiTask,
+        instruction: String = _state.value.aiInstruction,
+        autoApply: Boolean = task != AiTask.STYLES && task != AiTask.CRITIQUE
+    ) {
+        val source = previewSource
+        if (source == null) {
             postMessage("请先选择一张图片")
             return
         }
-        if (AiKeyStore.get(getApplication<Application>()) == null) {
-            _state.update { it.copy(showAiKeyDialog = true) }
+        val config = _state.value.aiConfig
+        val current = _state.value.params
+        val cacheKey = listOf(
+            sourceUri?.toString().orEmpty(), task.name, instruction.trim(),
+            config.provider.name, config.model, config.baseUrl, current.hashCode().toString()
+        ).joinToString("|")
+        val cached = aiCachedResult
+        if (cached != null && cacheKey == aiCacheKey &&
+            SystemClock.elapsedRealtime() - aiCacheAt < 60_000L
+        ) {
+            onAiResult(cached, instruction, autoApply, fromCache = true)
             return
         }
-        runAiRetouch()
-    }
-
-    /** 用户填完 Key：保存并立即跑一次 */
-    fun submitAiKey(key: String) {
-        if (key.isBlank()) {
-            postMessage("Key 不能为空")
-            return
-        }
-        AiKeyStore.save(getApplication<Application>(), key)
-        _state.update { it.copy(showAiKeyDialog = false) }
-        runAiRetouch()
-    }
-
-    fun dismissAiKeyDialog() {
-        _state.update { it.copy(showAiKeyDialog = false) }
-    }
-
-    /** 真正调用 Gemini 并把结果套到参数上 */
-    private fun runAiRetouch() {
-        val source = previewSource ?: return
-        val key = AiKeyStore.get(getApplication<Application>()) ?: return
         viewModelScope.launch {
             _state.update { it.copy(aiLoading = true) }
-            runCatching { GeminiRetoucher.analyze(key, source) }
-                .onSuccess { suggestion ->
-                    val matched = builtInLuts.firstOrNull { it.preset.id == suggestion.lutId }
-                    _state.update { it.copy(aiLoading = false) }
-                    val current = _state.value.params
-                    setParams(
-                        current.copy(
-                            lutPath = matched?.path ?: current.lutPath,
-                            lutStrength = if (matched != null) 0.9f else current.lutStrength,
-                            adjustments = suggestion.adjustments
+            val result = withContext(Dispatchers.IO) {
+                val stats = AiImageEncoder.stats(source)
+                val needsCloudConfig = (config.provider == AiProvider.GEMINI && !config.hasKey) ||
+                    (config.provider == AiProvider.OPENAI_COMPATIBLE && config.baseUrl.isBlank())
+                if (needsCloudConfig) {
+                    AiEngine.fallback(stats, "未配置 Key / 端点，已使用离线顾问")
+                } else {
+                    runCatching {
+                        val base64 = AiImageEncoder.encodePreview(source)
+                        val request = AiRequest(
+                            task = task,
+                            instruction = instruction,
+                            config = config,
+                            lutChoices = AiEngine.lutChoices(
+                                builtInLuts.map { it.preset.id to "${it.preset.name}：${it.preset.subtitle}" }
+                            ),
+                            currentSummary = AiEngine.currentSummary(current)
                         )
-                    )
-                    _state.update { s ->
-                        s.copy(
-                            aiSummary = buildString {
-                                append(suggestion.summary)
-                                if (suggestion.scene.isNotBlank()) append("（").append(suggestion.scene).append("）")
-                            }
-                        )
+                        AiEngine.analyze(request, base64)
+                    }.getOrElse { error ->
+                        AiEngine.fallback(stats, error.message ?: "未知错误")
                     }
                 }
-                .onFailure { error ->
-                    _state.update {
-                        it.copy(aiLoading = false, message = "AI 修图失败：${error.message}")
-                    }
-                }
+            }
+            aiCacheKey = cacheKey
+            aiCachedResult = result
+            aiCacheAt = SystemClock.elapsedRealtime()
+            onAiResult(result, instruction, autoApply, fromCache = false)
         }
+    }
+
+    private fun onAiResult(
+        result: AiResult,
+        instruction: String,
+        autoApply: Boolean,
+        fromCache: Boolean
+    ) {
+        var history = _state.value.aiHistory
+        if (result.variants.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            for (entry in AiHistoryStore.fromResult(result, instruction, now * 10, now)) {
+                history = AiHistoryStore.add(getApplication(), entry)
+            }
+        }
+        _state.update {
+            it.copy(
+                aiLoading = false,
+                aiVariants = result.variants,
+                aiCritique = result.critique,
+                aiModel = result.model,
+                aiOffline = result.offline,
+                aiHistory = history,
+                aiSummary = if (result.offline) "离线顾问：${result.variants.firstOrNull()?.scene.orEmpty()}" else null
+            )
+        }
+        if (autoApply && result.variants.isNotEmpty()) {
+            applyAiVariant(result.variants.first(), notify = false)
+        }
+        postMessage(
+            when {
+                fromCache -> "复用刚才的 AI 建议（60 秒内不重复请求）"
+                result.offline -> "云端不可用，已用离线顾问给出建议"
+                result.task == AiTask.CRITIQUE -> "点评完成（${result.model}）"
+                else -> "AI 分析完成（${result.model}），${result.variants.size} 套方案"
+            }
+        )
+    }
+
+    /** 应用一套方案：走统一撤销栈，可一键撤销、可调强度 */
+    fun applyAiVariant(variant: AiVariant, notify: Boolean = true) {
+        val base = _state.value.params
+        val path = builtInLuts.firstOrNull { it.preset.id == variant.lutId }?.path
+        val outcome = AiApply.build(variant, base, path, nextMaskId)
+        nextMaskId = outcome.nextMaskId
+        aiBase = base
+        aiTarget = outcome.params
+        pushHistoryAndSet(outcome.params)
+        _state.update {
+            it.copy(aiStrength = 1f, aiApplied = true, aiSummary = "${variant.name}｜${variant.summary}")
+        }
+        if (notify) postMessage("已应用 AI 方案「${variant.name}」（可撤销）")
+    }
+
+    /** 重放历史里的某套方案 */
+    fun applyAiHistory(entry: AiHistoryEntry) {
+        _state.update { it.copy(aiTask = entry.task, aiInstruction = entry.instruction) }
+        applyAiVariant(entry.variant)
+    }
+
+    /** 调整已应用 AI 方案的强度 0..1（0 = 回到套用前） */
+    fun setAiStrength(value: Float) {
+        val base = aiBase ?: return
+        val target = aiTarget ?: return
+        val t = value.coerceIn(0f, 1f)
+        setParams(AiApply.blend(base, target, t), recordHistory = false)
+        _state.update { it.copy(aiStrength = t) }
     }
 
     // ---------------------------------------------------------------- 局部蒙版

@@ -3,6 +3,10 @@ package com.example.lutdemo.ui
 import android.graphics.Bitmap
 import android.net.Uri
 import com.example.lutdemo.core.ExifInfo
+import com.example.lutdemo.core.ai.AiConfig
+import com.example.lutdemo.core.ai.AiHistoryEntry
+import com.example.lutdemo.core.ai.AiTask
+import com.example.lutdemo.core.ai.AiVariant
 import com.example.lutdemo.core.image.HistogramData
 import com.example.lutdemo.core.lut.BuiltInLuts
 import com.example.lutdemo.core.params.EditParams
@@ -38,7 +42,8 @@ enum class EditorTool(val label: String) {
     GEOMETRY("裁剪"),
     HEAL("修复"),
     LUT("LUT"),
-    WATERMARK("水印")
+    WATERMARK("水印"),
+    AI("AI")
 }
 
 /**
@@ -102,8 +107,23 @@ data class EditorUiState(
     val batchFailed: Int = 0,
     val isLoading: Boolean = false,
     val isExporting: Boolean = false,
+    /** 当前工具分页（提到 VM 里，便于「AI 修图」按钮直接跳转） */
+    val activeTool: EditorTool = EditorTool.PRESETS,
     val aiLoading: Boolean = false,
-    val showAiKeyDialog: Boolean = false,
+    val showAiSettings: Boolean = false,
+    val aiConfig: AiConfig = AiConfig(),
+    val aiTask: AiTask = AiTask.AUTO,
+    val aiInstruction: String = "",
+    /** 本次分析得到的候选方案 */
+    val aiVariants: List<AiVariant> = emptyList(),
+    val aiCritique: String = "",
+    val aiModel: String = "",
+    val aiOffline: Boolean = false,
+    /** 已应用方案的强度 0..1（0 = 回到套用前） */
+    val aiStrength: Float = 1f,
+    /** 是否已经应用过方案（决定强度滑杆是否可用） */
+    val aiApplied: Boolean = false,
+    val aiHistory: List<AiHistoryEntry> = emptyList(),
     val aiSummary: String? = null,
     val crashLog: String? = null,
     /** 一次性提示消息（Snackbar），消费后置空 */
