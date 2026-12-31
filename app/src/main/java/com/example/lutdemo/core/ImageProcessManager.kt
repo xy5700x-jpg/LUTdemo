@@ -4,19 +4,31 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.graphics.BitmapFactory
+import com.example.lutdemo.core.adjust.AutoStraighten
+import com.example.lutdemo.core.adjust.AutoTone
 import com.example.lutdemo.core.adjust.ColorMatcher
 import com.example.lutdemo.core.adjust.FloatColorPipeline
 import com.example.lutdemo.core.adjust.HealProcessor
+import com.example.lutdemo.core.adjust.LayerBlender
+import com.example.lutdemo.core.adjust.LensCorrector
+import com.example.lutdemo.core.adjust.MaskBlurEffect
 import com.example.lutdemo.core.adjust.SpatialEffects
+import com.example.lutdemo.core.export.CompareExporter
+import com.example.lutdemo.core.export.ExportSettings
 import com.example.lutdemo.core.export.ImageExporter
+import com.example.lutdemo.core.export.Tiff16Writer
 import com.example.lutdemo.core.lut.BuiltInLuts
+import com.example.lutdemo.core.lut.CubeExporter
 import com.example.lutdemo.core.lut.CubeLut
 import com.example.lutdemo.core.lut.CubeLutParser
 import com.example.lutdemo.core.lut.LutProcessor
 import com.example.lutdemo.core.params.EditParams
+import com.example.lutdemo.core.params.XmpPreset
 import com.example.lutdemo.core.raw.RawInfo
 import com.example.lutdemo.core.raw.RawLoader
 import com.example.lutdemo.core.watermark.FrameRenderer
+import com.example.lutdemo.core.watermark.WatermarkMode
 import com.example.lutdemo.core.watermark.WatermarkRenderer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -260,25 +272,31 @@ class ImageProcessManager(private val context: Context) {
         exif: ExifInfo?,
         format: ImageExporter.Format,
         quality: Int,
-        keepExif: Boolean
+        keepExif: Boolean,
+        settings: ExportSettings? = null,
+        seq: Int = 0
     ): ImageExporter.Result {
+        val opts = (settings ?: ExportSettings(format = format, quality = quality, keepExif = keepExif))
+            .copy(format = format, quality = quality, keepExif = keepExif)
         val resolver = context.contentResolver
         val isRaw = withContext(Dispatchers.IO) { RawLoader.isRaw(resolver, sourceUri) }
 
-        // 完全没有任何编辑：同格式导出直接复制原始文件字节（零重新压缩、原始 EXIF/ICC 全保留）
-        if (!isRaw && params.isIdentity && keepExif) {
+        // 完全没有任何编辑：同格式导出（且未改尺寸 / 命名走默认相册目录也允许）直接复制原始文件字节
+        // （零重新压缩、原始 EXIF/ICC 全保留）；TIFF 走 16bit 写出，不在此列
+        if (!isRaw && params.isIdentity && keepExif && format != ImageExporter.Format.TIFF && opts.longEdge == 0) {
             val sourceFormat = withContext(Dispatchers.IO) {
                 ImageExporter.detectSourceFormat(resolver, sourceUri)
             }
             if (sourceFormat == format) {
                 return withContext(Dispatchers.IO) {
-                    ImageExporter.copyOriginal(context, sourceUri, format)
+                    ImageExporter.copyOriginal(context, sourceUri, format, opts, exif)
                 }
             }
         }
 
-        // 按原分辨率解码（不采样）；只有极端大图内存不足时才降级兜底
+        // 按原分辨率（或用户指定的长边）解码；只有极端大图内存不足时才降级兜底
         var downscaled = false
+        val requestedMax = opts.longEdge.takeIf { it > 0 }
         val decoded = withContext(Dispatchers.IO) {
             suspend fun load(maxSize: Int?): Bitmap? =
                 if (isRaw) {
@@ -289,7 +307,7 @@ class ImageProcessManager(private val context: Context) {
                     BitmapLoader.decode(resolver, sourceUri, maxSize, mutable = true)
                 }
             try {
-                load(null)
+                load(requestedMax)
             } catch (oom: OutOfMemoryError) {
                 System.gc()
                 downscaled = true
@@ -305,6 +323,13 @@ class ImageProcessManager(private val context: Context) {
             transformed
         }
 
+        val resized = requestedMax != null && maxOf(source.width, source.height) < requestedMax
+
+        // TIFF 16bit：走专用流式写出路径（不经过 8bit 位图保存，也不重新量化）
+        if (format == ImageExporter.Format.TIFF) {
+            return exportTiff16(source, sourceUri, params, exif, opts, seq, downscaled, resized)
+        }
+
         var finalBitmap: Bitmap? = null
         try {
             finalBitmap = withContext(Dispatchers.Default) { processInPlace(source, params, exif) }
@@ -318,12 +343,224 @@ class ImageProcessManager(private val context: Context) {
                     exifSource = sourceUri,
                     keepExif = keepExif,
                     // RAW 容器读不到 EXIF，用加载时解析好的拍摄参数补齐
-                    exifInfo = exif
-                ).copy(downscaled = downscaled)
+                    exifInfo = exif,
+                    settings = opts
+                ).copy(downscaled = downscaled, resized = resized)
             }
         } finally {
             if (finalBitmap != null && finalBitmap !== source) finalBitmap.recycle()
             if (!source.isRecycled) source.recycle()
+        }
+    }
+
+    /**
+     * 16bit TIFF 导出：
+     * - 只有颜色类参数（无空间滤波 / 水印 / 画框 / 叠加 / 蒙版模糊）时，调色管线全程浮点、
+     *   直接以 16bit 写出（跳过 8bit 位图量化，真正 16bit 输出）；
+     * - 否则先走完整 8bit 管线得到成品位图，再无损扩位成 16bit TIFF。
+     */
+    private suspend fun exportTiff16(
+        source: Bitmap,
+        sourceUri: Uri,
+        params: EditParams,
+        exif: ExifInfo?,
+        opts: ExportSettings,
+        seq: Int,
+        downscaled: Boolean,
+        resized: Boolean
+    ): ImageExporter.Result {
+        val width = source.width
+        val height = source.height
+        val temp = File(context.cacheDir, "tiff16_" + System.currentTimeMillis() + ".tiff")
+        try {
+            var encoder = "TIFF 16bit"
+            withContext(Dispatchers.Default) {
+                val direct16 = canWriteDirect16(params)
+                val fileSource: Bitmap
+                var ownedLens: Bitmap? = null
+                if (LensCorrector.isActive(params.lens)) {
+                    val copy = source.copy(Bitmap.Config.ARGB_8888, true)
+                        ?: throw IOException("无法复制位图")
+                    LensCorrector.apply(copy, params.lens)
+                    ownedLens = copy
+                    fileSource = copy
+                } else {
+                    fileSource = source
+                }
+                try {
+                    if (direct16) {
+                        writeTiff16Direct(fileSource, params, exif, temp)
+                        encoder = "TIFF 16bit（浮点管线直出）"
+                    } else {
+                        val processed = processInPlace(fileSource, params, exif)
+                        try {
+                            ImageExporter.writeTiff16FromBitmap(processed, temp, exif)
+                        } finally {
+                            if (processed !== fileSource) processed.recycle()
+                        }
+                    }
+                } finally {
+                    ownedLens?.recycle()
+                }
+            }
+            return withContext(Dispatchers.IO) {
+                val (displayName, relativePath) = ImageExporter.resolveTarget(
+                    context, sourceUri, exif, source, ImageExporter.Format.TIFF, opts, seq
+                )
+                ImageExporter.insertFile(context, temp, ImageExporter.Format.TIFF, displayName, relativePath)
+                    .copy(downscaled = downscaled, resized = resized, encoder = encoder)
+            }
+        } finally {
+            temp.delete()
+        }
+    }
+
+    /** 是否可以直接走 16bit 浮点管线（所有空间类 / 合成类效果都为中性） */
+    private fun canWriteDirect16(params: EditParams): Boolean {
+        val film = params.film
+        val watermarkActive = params.watermark.hasImage ||
+            WatermarkRenderer.resolveText(params.watermark, null).isNotEmpty() ||
+            params.watermark.mode == WatermarkMode.EXIF
+        return params.detail.isNeutral &&
+            film.glow == 0f && film.softFocus == 0f && film.chroma == 0f &&
+            !watermarkActive && !params.frame.enabled &&
+            !params.overlay.isActive &&
+            !MaskBlurEffect.hasSpatialMasks(params.localMasks)
+    }
+
+    /** 浮点管线 16bit 直出 TIFF（流式逐条带写，内存只需一条带） */
+    private fun writeTiff16Direct(source: Bitmap, params: EditParams, exif: ExifInfo?, target: File) {
+        val width = source.width
+        val height = source.height
+        val lut = params.lutPath?.let { lutOf(it) }
+        val prepared = FloatColorPipeline.prepare(params, lut)
+        Tiff16Writer(
+            file = target,
+            width = width,
+            height = height,
+            make = exif?.make,
+            model = exif?.model
+        ).use { writer ->
+            val bandRows = (1_000_000 / width.coerceAtLeast(1)).coerceAtLeast(1)
+            val pixels = IntArray(width * bandRows)
+            val r16 = ShortArray(width * bandRows)
+            val g16 = ShortArray(width * bandRows)
+            val b16 = ShortArray(width * bandRows)
+            var y = 0
+            while (y < height) {
+                val rows = minOf(bandRows, height - y)
+                val count = width * rows
+                source.getPixels(pixels, 0, width, 0, y, width, rows)
+                FloatColorPipeline.applyBand16(
+                    pixels = pixels,
+                    width = width,
+                    rows = rows,
+                    yOffset = y,
+                    fullHeight = height,
+                    prepared = prepared,
+                    outR = r16,
+                    outG = g16,
+                    outB = b16,
+                    count = count
+                )
+                for (row in 0 until rows) {
+                    val start = row * width
+                    writer.writeRow(
+                        r16.copyOfRange(start, start + width),
+                        g16.copyOfRange(start, start + width),
+                        b16.copyOfRange(start, start + width)
+                    )
+                }
+                y += rows
+            }
+        }
+    }
+
+    /** 把当前调色配方导出为 .cube 文件（通过 SAF 写到用户选择的位置） */
+    suspend fun exportCube(uri: Uri, params: EditParams, title: String): Int = withContext(Dispatchers.IO) {
+        val text = CubeExporter.export(params, params.lutPath?.let { lutOf(it) }, title)
+        val out = context.contentResolver.openOutputStream(uri) ?: throw IOException("无法写入文件")
+        out.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+        CubeExporter.DEFAULT_SIZE
+    }
+
+    /** 导入 Lightroom / Camera Raw 的 XMP 预设文本 → 本站参数 */
+    suspend fun parseXmp(uri: Uri): EditParams = withContext(Dispatchers.IO) {
+        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("无法读取文件")
+        val text = input.use { it.readBytes().toString(Charsets.UTF_8) }
+        if (text.length > 2_000_000) throw IOException("XMP 文件过大")
+        XmpPreset.parse(text) ?: throw IOException("没有识别到 Lightroom 调色参数（.xmp 预设）")
+    }
+
+    /** 查询 SAF 文件的显示名（最近编辑 / 命名模板用） */
+    suspend fun displayNameOf(uri: Uri): String? = withContext(Dispatchers.IO) { queryDisplayName(uri) }
+
+    /** 导入外部图片（logo / 叠加素材）到应用私有目录，返回落盘绝对路径 */
+    suspend fun importAsset(uri: Uri, dirName: String, fallbackName: String): String = withContext(Dispatchers.IO) {
+        val dir = File(context.filesDir, dirName).apply { mkdirs() }
+        val name = (queryDisplayName(uri) ?: fallbackName)
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .take(80)
+        val target = File(dir, "${System.currentTimeMillis()}_$name")
+        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("无法读取文件")
+        input.use { src -> target.outputStream().use { dst -> src.copyTo(dst) } }
+        target.absolutePath
+    }
+
+    /** 自动校色分析：对预览位图采样统计，返回建议参数（纯本地统计） */
+    suspend fun autoTone(source: Bitmap): AutoTone.Suggestion = withContext(Dispatchers.Default) {
+        val width = source.width
+        val height = source.height
+        if (width <= 0 || height <= 0) return@withContext AutoTone.NEUTRAL
+        val total = width * height
+        val pixels = IntArray(total)
+        source.getPixels(pixels, 0, width, 0, 0, width, height)
+        val step = maxOf(1, total / 60_000)
+        AutoTone.analyze(pixels, step)
+    }
+
+    /** 自动拉直：对预览位图做边缘方向统计，返回建议的拉直角度与置信度 */
+    suspend fun autoStraighten(source: Bitmap): AutoStraighten.Result = withContext(Dispatchers.Default) {
+        val width = source.width
+        val height = source.height
+        if (width <= 0 || height <= 0) return@withContext AutoStraighten.Result(0f, 0f)
+        val pixels = IntArray(width * height)
+        source.getPixels(pixels, 0, width, 0, 0, width, height)
+        val step = maxOf(1, maxOf(width, height) / 640)
+        AutoStraighten.detect(pixels, width, height, step)
+    }
+
+    /** 前后对比拼图导出（原图 + 效果图拼成一张，保存到相册） */
+    suspend fun exportCompare(
+        original: Bitmap,
+        processed: Bitmap,
+        exif: ExifInfo?,
+        layout: CompareExporter.Layout,
+        subFolder: String = ImageExporter.DEFAULT_ALBUM
+    ): ImageExporter.Result = withContext(Dispatchers.Default) {
+        val composed = CompareExporter.compose(original, processed, layout)
+        try {
+            withContext(Dispatchers.IO) {
+                val settings = ExportSettings(
+                    format = ImageExporter.Format.JPEG,
+                    quality = 95,
+                    keepExif = false,
+                    fileNamePattern = "LUT_对比_{date}_{time}",
+                    subFolder = subFolder
+                )
+                ImageExporter.save(
+                    context = context,
+                    bitmap = composed,
+                    format = ImageExporter.Format.JPEG,
+                    quality = 95,
+                    exifSource = null,
+                    keepExif = false,
+                    exifInfo = exif,
+                    settings = settings
+                )
+            }
+        } finally {
+            composed.recycle()
         }
     }
 
@@ -346,6 +583,11 @@ class ImageProcessManager(private val context: Context) {
         val width = bitmap.width
         val height = bitmap.height
         if (width <= 0 || height <= 0) return bitmap
+
+        // 0) 镜头校正（几何类：放在调色之前，只改像素几何与四角亮度 / 色边）
+        if (LensCorrector.isActive(params.lens)) {
+            LensCorrector.apply(bitmap, params.lens)
+        }
 
         val lut = params.lutPath?.let { lutOf(it) }
         // 高精度浮点管线：LUT → 色调 → 混色/分级 → 漏光 → 颗粒 → 暗角 → 蒙版，
@@ -378,6 +620,24 @@ class ImageProcessManager(private val context: Context) {
         // 4) 空间滤波：细节（锐化 / 清晰度 / 去雾 / 降噪）与胶片氛围（辉光 / 柔焦 / 色差）
         if (!SpatialEffects.isNeutral(params.detail, params.film)) {
             SpatialEffects.apply(bitmap, params.detail, params.film)
+        }
+
+        // 4.5) 局部模糊 / 马赛克蒙版（移轴、背景虚化、隐私打码）
+        if (MaskBlurEffect.hasSpatialMasks(params.localMasks)) {
+            MaskBlurEffect.apply(bitmap, params.localMasks)
+        }
+
+        // 4.6) 双重曝光 / 纹理叠加图层
+        if (params.overlay.isActive) {
+            val path = params.overlay.imagePath
+            val overlayBitmap = path?.let { runCatching { BitmapFactory.decodeFile(it) }.getOrNull() }
+            if (overlayBitmap != null) {
+                try {
+                    LayerBlender.apply(bitmap, overlayBitmap, params.overlay.mode, params.overlay.opacity)
+                } finally {
+                    if (!overlayBitmap.isRecycled) overlayBitmap.recycle()
+                }
+            }
         }
 
         // 5) 文字水印（画在调色后的图上）

@@ -6,6 +6,7 @@ import com.example.lutdemo.core.ExifInfo
 import com.example.lutdemo.core.image.HistogramData
 import com.example.lutdemo.core.lut.BuiltInLuts
 import com.example.lutdemo.core.params.EditParams
+import com.example.lutdemo.core.params.RecentEdit
 import com.example.lutdemo.core.params.Snapshot
 import com.example.lutdemo.core.raw.RawInfo
 
@@ -72,10 +73,26 @@ data class EditorUiState(
     val maskTapActive: Boolean = false,
     /** 画笔新笔触半径（占短边比例） */
     val brushRadius: Float = 0.08f,
+    /** 画笔硬度 0.1..1（内部满强度半径占比） */
+    val brushHardness: Float = 0.55f,
+    /** 画笔流量 0.05..1（新笔触强度） */
+    val brushFlow: Float = 1f,
+    /** 画笔是否处于擦除模式（落笔写进 eraseStamps） */
+    val maskEraseMode: Boolean = false,
     /** 修复笔：模式开关与半径（短边百分比） */
     val healMode: Boolean = false,
     val healRadiusPercent: Float = 2.5f,
     val snapshots: List<Snapshot> = emptyList(),
+    /** 已复制的调色参数（跨图片粘贴 / 沿用上一张） */
+    val copiedParams: EditParams? = null,
+    /** 当前正在调强度的配方名与强度（0..1） */
+    val activeRecipeName: String? = null,
+    val recipeStrength: Float = 1f,
+    /** LUT 收藏与最近使用 */
+    val favoriteLutIds: Set<String> = emptySet(),
+    val recentLutIds: List<String> = emptyList(),
+    /** 最近编辑记录 */
+    val recentEdits: List<RecentEdit> = emptyList(),
     /** 启动时检测到上次未完成的草稿 */
     val draftAvailable: Boolean = false,
     val referenceBusy: Boolean = false,

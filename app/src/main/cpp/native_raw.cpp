@@ -24,6 +24,9 @@ struct Session {
     int rawHeight = 0;
     int flip = 0;
     int colors = 0;
+    // 相机白平衡增益（cam_mul[4]），用于给界面换算「机内白平衡 ≈ xxxxK」
+    float camMul[4] = {0, 0, 0, 0};
+    bool hasCamMul = false;
 };
 
 inline Session *sessionOf(jlong handle) {
@@ -75,10 +78,11 @@ Java_com_example_lutdemo_core_raw_NativeRaw_nativeOpen(
         return 0;
     }
 
-    // 与相机直出一致的色彩链路：相机白平衡 + sRGB + 8bit 输出；方向交给 LibRaw 自动翻正
+    // 与相机直出一致的色彩链路：相机白平衡 + sRGB + 16bit 输出（写位图时再做抖动降位，
+    // 避免 16bit 精度在 8bit 量化处直接截断出色带）；方向交给 LibRaw 自动翻正
     raw->imgdata.params.use_camera_wb = 1;
     raw->imgdata.params.output_color = 1;   // sRGB
-    raw->imgdata.params.output_bps = 8;
+    raw->imgdata.params.output_bps = 16;
     raw->imgdata.params.user_flip = -1;     // 按 sizes.flip 自动旋正
     raw->imgdata.params.user_qual = 3;      // AHD 去马赛克
     raw->imgdata.params.half_size = halfSize ? 1 : 0;
@@ -115,6 +119,12 @@ Java_com_example_lutdemo_core_raw_NativeRaw_nativePrepare(JNIEnv *, jobject, jlo
         s->rawHeight = static_cast<int>(s->raw->imgdata.sizes.height);
         s->flip = static_cast<int>(s->raw->imgdata.sizes.flip);
         s->colors = static_cast<int>(s->raw->imgdata.idata.colors);
+        // 记录相机白平衡增益（正常情况在 identify 阶段已经填好，这里兜底再取一次）
+        if (s->raw->imgdata.color.cam_mul[0] > 0.f && s->raw->imgdata.color.cam_mul[1] > 0.f &&
+            s->raw->imgdata.color.cam_mul[2] > 0.f) {
+            for (int i = 0; i < 4; i++) s->camMul[i] = s->raw->imgdata.color.cam_mul[i];
+            s->hasCamMul = true;
+        }
     } catch (const std::bad_alloc &) {
         return -3;
     } catch (...) {
@@ -155,8 +165,23 @@ Java_com_example_lutdemo_core_raw_NativeRaw_nativeInfo(JNIEnv *env, jobject, jlo
     return out;
 }
 
+/** 8x8 Bayer 有序抖动矩阵（16bit → 8bit 时打散量化台阶，避免渐变色带） */
+static const int BAYER8[64] = {
+    0, 32, 8, 40, 2, 34, 10, 42,
+    48, 16, 56, 24, 50, 18, 58, 26,
+    12, 44, 4, 36, 14, 46, 6, 38,
+    60, 28, 52, 20, 62, 30, 54, 22,
+    3, 35, 11, 43, 1, 33, 9, 41,
+    51, 19, 59, 27, 49, 17, 57, 25,
+    15, 47, 7, 39, 13, 45, 5, 37,
+    63, 31, 55, 23, 61, 29, 53, 21
+};
+
 /**
- * 把 LibRaw 的 8bit RGB 写入 ARGB_8888 Bitmap（调用方保证尺寸一致）。
+ * 把 LibRaw 的 RGB 写入 ARGB_8888 Bitmap（调用方保证尺寸一致）。
+ *
+ * LibRaw 按 16bit 输出（[0..65535]）；这里支持 8bit 与 16bit 两种输入，
+ * 16bit 转 8bit 时叠加 8×8 Bayer 抖动。
  *
  * @return 0 成功；否则为负的错误码
  */
@@ -165,10 +190,11 @@ Java_com_example_lutdemo_core_raw_NativeRaw_nativeRenderToBitmap(
         JNIEnv *env, jobject, jlong handle, jobject bitmap) {
     Session *s = sessionOf(handle);
     if (s == nullptr || s->image == nullptr || bitmap == nullptr) return -1;
-    if (s->image->type != LIBRAW_IMAGE_BITMAP || s->image->colors != 3 ||
-        s->image->bits != 8) {
+    if (s->image->type != LIBRAW_IMAGE_BITMAP || s->image->colors != 3) {
         return -2;
     }
+    const int bits = static_cast<int>(s->image->bits);
+    if (bits != 8 && bits != 16) return -2;
 
     AndroidBitmapInfo info;
     if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return -3;
@@ -187,23 +213,61 @@ Java_com_example_lutdemo_core_raw_NativeRaw_nativeRenderToBitmap(
         return -7;
     }
 
-    const uint8_t *src = s->image->data;
     const int width = static_cast<int>(s->image->width);
     const int height = static_cast<int>(s->image->height);
-    for (int y = 0; y < height; y++) {
-        uint32_t *row = reinterpret_cast<uint32_t *>(
-                static_cast<uint8_t *>(pixels) + y * info.stride);
-        for (int x = 0; x < width; x++) {
-            const uint32_t r = src[0];
-            const uint32_t g = src[1];
-            const uint32_t b = src[2];
-            row[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
-            src += 3;
+    if (bits == 8) {
+        const uint8_t *src = s->image->data;
+        for (int y = 0; y < height; y++) {
+            uint32_t *row = reinterpret_cast<uint32_t *>(
+                    static_cast<uint8_t *>(pixels) + y * info.stride);
+            for (int x = 0; x < width; x++) {
+                const uint32_t r = src[0];
+                const uint32_t g = src[1];
+                const uint32_t b = src[2];
+                row[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+                src += 3;
+            }
+        }
+    } else {
+        const uint16_t *src = reinterpret_cast<const uint16_t *>(s->image->data);
+        for (int y = 0; y < height; y++) {
+            uint32_t *row = reinterpret_cast<uint32_t *>(
+                    static_cast<uint8_t *>(pixels) + y * info.stride);
+            const int by = (y & 7) << 3;
+            for (int x = 0; x < width; x++) {
+                const int dither = BAYER8[by | (x & 7)] - 32;  // -32..31
+                uint32_t out[3];
+                for (int c = 0; c < 3; c++) {
+                    // v/65535*255 + dither/64 (以 8bit LSB 为单位)，按 16bit 整数算：
+                    // (v*255 + dither*257/64) / 65535 ≈ (v*255 + dither*4 + 32767) / 65535
+                    long v = static_cast<long>(src[c]) * 255L + static_cast<long>(dither) * 4L + 32767L;
+                    long q = v / 65535L;
+                    if (q < 0) q = 0;
+                    if (q > 255) q = 255;
+                    out[c] = static_cast<uint32_t>(q);
+                }
+                row[x] = 0xFF000000u | (out[0] << 16) | (out[1] << 8) | out[2];
+                src += 3;
+            }
         }
     }
 
     AndroidBitmap_unlockPixels(env, bitmap);
     return 0;
+}
+
+/**
+ * 相机白平衡增益 cam_mul[4]（R / G / B / G2），换算 Kelvin 在 Kotlin 层做。
+ * 没有记录时返回 null。
+ */
+JNIEXPORT jfloatArray JNICALL
+Java_com_example_lutdemo_core_raw_NativeRaw_nativeWhiteBalance(JNIEnv *env, jobject, jlong handle) {
+    Session *s = sessionOf(handle);
+    if (s == nullptr || !s->hasCamMul) return nullptr;
+    jfloatArray out = env->NewFloatArray(4);
+    if (out == nullptr) return nullptr;
+    env->SetFloatArrayRegion(out, 0, 4, s->camMul);
+    return out;
 }
 
 JNIEXPORT void JNICALL

@@ -81,6 +81,8 @@ fun LocalSection(state: EditorUiState, viewModel: EditorViewModel) {
                 Text(
                     text = "曝光 ${adj.exposure.roundToInt()} · 对比 ${adj.contrast.roundToInt()} · " +
                         "饱和 ${adj.saturation.roundToInt()}" +
+                        (if (adj.blur > 0f) " · 模糊 ${adj.blur.roundToInt()}" else "") +
+                        (if (adj.mosaic > 0f) " · 马赛克 ${adj.mosaic.roundToInt()}" else "") +
                         if (!mask.hasArea) "（还没有画区域）" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -156,8 +158,30 @@ private fun MaskEditor(mask: LocalMask, state: EditorUiState, viewModel: EditorV
                 valueText = "${(state.brushRadius * 100).roundToInt()}%",
                 onChange = { v -> viewModel.setBrushRadius(v) }
             )
+            AdjustSlider(
+                label = "笔触硬度",
+                value = state.brushHardness * 100f,
+                valueRange = 10f..100f,
+                valueText = "${(state.brushHardness * 100).roundToInt()}%",
+                onChange = { v -> viewModel.setBrushHardness(v / 100f) }
+            )
+            AdjustSlider(
+                label = "流量",
+                value = state.brushFlow * 100f,
+                valueRange = 5f..100f,
+                valueText = "${(state.brushFlow * 100).roundToInt()}%",
+                onChange = { v -> viewModel.setBrushFlow(v / 100f) }
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = state.maskEraseMode,
+                    onClick = viewModel::toggleMaskErase,
+                    label = { Text(if (state.maskEraseMode) "擦除模式（进行中）" else "擦除模式") }
+                )
+            }
             Text(
-                text = "已落笔 ${mask.stamps.size} 个笔触",
+                text = "已落笔 ${mask.stamps.size} 个笔触" +
+                    if (mask.eraseStamps.isNotEmpty()) "，已擦除 ${mask.eraseStamps.size} 笔" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -169,8 +193,25 @@ private fun MaskEditor(mask: LocalMask, state: EditorUiState, viewModel: EditorV
                     Text("清空笔触")
                 }
             }
+            if (mask.eraseStamps.isNotEmpty()) {
+                TextButton(onClick = { viewModel.updateMask(id) { it.copy(eraseStamps = it.eraseStamps.dropLast(1)) } }) {
+                    Text("撤销擦除")
+                }
+                TextButton(onClick = { viewModel.updateMask(id) { it.copy(eraseStamps = emptyList()) } }) {
+                    Text("清空擦除")
+                }
+            }
         }
     }
+
+    // 蒙版密度（整体强度）与空间效果（模糊 / 马赛克）
+    AdjustSlider(
+        label = "蒙版密度",
+        value = mask.density * 100f,
+        valueRange = 0f..100f,
+        valueText = "${(mask.density * 100).roundToInt()}%",
+        onChange = { v -> viewModel.updateMask(id) { it.copy(density = v / 100f) } }
+    )
 
     // 取点开关（画笔 / 径向 / 线性都可在画面上点选）
     val tapLabel = when (mask.type) {
@@ -221,5 +262,19 @@ private fun MaskEditor(mask: LocalMask, state: EditorUiState, viewModel: EditorV
         value = adj.vibrance,
         valueRange = -100f..100f,
         onChange = { v -> viewModel.updateMask(id) { it.copy(adjustments = it.adjustments.copy(vibrance = v)) } }
+    )
+    AdjustSlider(
+        label = "局部模糊（移轴 / 背景虚化）",
+        value = adj.blur,
+        valueRange = 0f..100f,
+        valueText = if (adj.blur <= 0f) "关" else "${adj.blur.roundToInt()}",
+        onChange = { v -> viewModel.updateMask(id) { it.copy(adjustments = it.adjustments.copy(blur = v)) } }
+    )
+    AdjustSlider(
+        label = "局部马赛克（隐私打码）",
+        value = adj.mosaic,
+        valueRange = 0f..100f,
+        valueText = if (adj.mosaic <= 0f) "关" else "${adj.mosaic.roundToInt()}",
+        onChange = { v -> viewModel.updateMask(id) { it.copy(adjustments = it.adjustments.copy(mosaic = v)) } }
     )
 }

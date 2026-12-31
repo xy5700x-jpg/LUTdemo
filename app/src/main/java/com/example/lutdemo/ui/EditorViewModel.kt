@@ -10,11 +10,15 @@ import com.example.lutdemo.CrashReporter
 import com.example.lutdemo.core.ExifInfo
 import com.example.lutdemo.core.GeometryTransformer
 import com.example.lutdemo.core.ImageProcessManager
+import com.example.lutdemo.core.adjust.AutoTone
 import com.example.lutdemo.core.adjust.ColorMatcher
+import com.example.lutdemo.core.adjust.CurveMath
 import com.example.lutdemo.core.adjust.HealProcessor
 import com.example.lutdemo.core.adjust.WhiteBalancePicker
 import com.example.lutdemo.core.ai.AiKeyStore
 import com.example.lutdemo.core.ai.GeminiRetoucher
+import com.example.lutdemo.core.export.CompareExporter
+import com.example.lutdemo.core.export.ExportSettings
 import com.example.lutdemo.core.export.ImageExporter
 import com.example.lutdemo.core.image.Histogram
 import com.example.lutdemo.core.image.HistogramData
@@ -31,6 +35,7 @@ import com.example.lutdemo.core.params.LocalMask
 import com.example.lutdemo.core.params.MaskType
 import com.example.lutdemo.core.params.PresetPackage
 import com.example.lutdemo.core.params.Snapshot
+import com.example.lutdemo.core.params.SplitTone
 import com.example.lutdemo.core.params.SnapshotStore
 import com.example.lutdemo.core.params.CurveChannel
 import com.example.lutdemo.core.params.CurvePoint
@@ -40,7 +45,15 @@ import com.example.lutdemo.core.params.HslAdjustments
 import com.example.lutdemo.core.params.HslBand
 import com.example.lutdemo.core.params.HslColor
 import com.example.lutdemo.core.params.IDENTITY_CURVE_POINTS
+import com.example.lutdemo.core.params.LayerMode
+import com.example.lutdemo.core.params.LensCorrection
+import com.example.lutdemo.core.params.OverlayConfig
+import com.example.lutdemo.core.params.PresetPrefs
+import com.example.lutdemo.core.params.PresetPrefsStore
 import com.example.lutdemo.core.params.PresetStore
+import com.example.lutdemo.core.params.RecentEdit
+import com.example.lutdemo.core.params.RecentStore
+import com.example.lutdemo.core.params.XmpPreset
 import com.example.lutdemo.core.params.Recipe
 import com.example.lutdemo.core.params.Recipes
 import com.example.lutdemo.core.params.ToneCurve
@@ -117,6 +130,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     /** 批量导出任务 */
     private var batchJob: Job? = null
 
+    /** 配方强度：套用配方前的参数快照 + 当前配方（调强度时从快照重新混合） */
+    private var recipeBase: EditParams? = null
+    private var activeRecipe: Recipe? = null
+    private var recipeLutPath: String? = null
+
+    /** LUT 收藏 / 最近使用 */
+    private var lutPrefs = PresetPrefs()
+
+    /** 当前图片的文件名（命名模板 / 最近编辑用） */
+    private var sourceName: String = ""
+
     init {
         // 参数变化后延迟 100ms 再渲染，连续拖动滑块只会渲染最后一次
         viewModelScope.launch {
@@ -141,6 +165,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(crashLog = CrashReporter.last(app)) }
         // 命名快照与未完成草稿
         _state.update { it.copy(snapshots = SnapshotStore.load(snapshotFile())) }
+        // LUT 收藏 / 最近使用 + 最近编辑记录
+        lutPrefs = PresetPrefsStore.load(prefsFile())
+        _state.update {
+            it.copy(
+                favoriteLutIds = lutPrefs.favoriteLutIds.toSet(),
+                recentLutIds = lutPrefs.recentLutIds,
+                recentEdits = RecentStore.load(recentFile())
+            )
+        }
         val draft = DraftStore.load(draftFile())
         if (draft != null) {
             pendingDraft = draft
@@ -276,6 +309,99 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         setParams(current.copy(frame = block(current.frame)))
     }
 
+    /** 修改镜头校正参数（畸变 / 暗角补偿 / 色散） */
+    fun updateLens(block: (LensCorrection) -> LensCorrection) {
+        val current = _state.value.params
+        setParams(current.copy(lens = block(current.lens)))
+    }
+
+    /** 修改叠加图层参数 */
+    fun updateOverlay(block: (OverlayConfig) -> OverlayConfig) {
+        val current = _state.value.params
+        setParams(current.copy(overlay = block(current.overlay)))
+    }
+
+    /** 导入叠加素材（双重曝光 / 纹理叠加） */
+    fun importOverlay(uri: Uri) {
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { manager.importAsset(uri, "overlays", "overlay.jpg") } }
+                .onSuccess { path ->
+                    val current = _state.value.params
+                    val opacity = if (current.overlay.opacity <= 0f) 60f else current.overlay.opacity
+                    setParams(current.copy(overlay = current.overlay.copy(imagePath = path, opacity = opacity)))
+                    postMessage("已导入叠加图层：可调混合模式与不透明度")
+                }
+                .onFailure { postMessage("叠加图导入失败：${it.message}") }
+        }
+    }
+
+    /** 移除叠加图层 */
+    fun clearOverlay() {
+        val current = _state.value.params
+        if (current.overlay == OverlayConfig()) return
+        setParams(current.copy(overlay = OverlayConfig()))
+    }
+
+    /** 导入水印 logo 图片 */
+    fun importWatermarkLogo(uri: Uri) {
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { manager.importAsset(uri, "watermarks", "logo.png") } }
+                .onSuccess { path ->
+                    val current = _state.value.params
+                    setParams(current.copy(watermark = current.watermark.copy(imagePath = path)))
+                    postMessage("已导入水印 logo")
+                }
+                .onFailure { postMessage("logo 导入失败：${it.message}") }
+        }
+    }
+
+    /** 移除水印 logo */
+    fun clearWatermarkLogo() {
+        val current = _state.value.params
+        if (current.watermark.imagePath == null) return
+        setParams(current.copy(watermark = current.watermark.copy(imagePath = null)))
+    }
+
+    /** 复制当前调色参数（LUT / 光效 / 曲线 / 混色 / 分级 / 细节 / 胶片），可粘贴到另一张图 */
+    fun copyColorParams() {
+        val p = _state.value.params
+        val copy = EditParams(
+            lutPath = p.lutPath,
+            lutStrength = p.lutStrength,
+            adjustments = p.adjustments,
+            toneCurve = p.toneCurve,
+            hsl = p.hsl,
+            colorGrading = p.colorGrading,
+            detail = p.detail,
+            film = p.film
+        )
+        _state.update { it.copy(copiedParams = copy) }
+        postMessage("已复制调色参数，换图后可「粘贴参数」")
+    }
+
+    /** 粘贴已复制的调色参数（保留当前图的构图 / 水印 / 局部蒙版 / 修复 / 镜头 / 叠加） */
+    fun pasteColorParams() {
+        val copied = _state.value.copiedParams
+        if (copied == null) {
+            postMessage("还没有复制过参数")
+            return
+        }
+        val current = _state.value.params
+        setParams(
+            current.copy(
+                lutPath = copied.lutPath,
+                lutStrength = copied.lutStrength,
+                adjustments = copied.adjustments,
+                toneCurve = copied.toneCurve,
+                hsl = copied.hsl,
+                colorGrading = copied.colorGrading,
+                detail = copied.detail,
+                film = copied.film
+            )
+        )
+        postMessage("已粘贴调色参数")
+    }
+
     /** 重置所有参数（含 LUT、曲线、几何、局部蒙版、修复与画框） */
     fun resetParams() {
         setParams(EditParams())
@@ -330,9 +456,34 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     // ---------------------------------------------------------------- 图片 / LUT
 
     /** 点选内置风格 */
-    fun applyLut(path: String) {
+    fun applyLut(path: String, id: String? = null) {
         setParams(_state.value.params.copy(lutPath = path, lutStrength = 1f))
+        if (id != null) recordLutUse(id)
     }
+
+    /** 收藏 / 取消收藏某个内置 LUT */
+    fun toggleLutFavorite(id: String) {
+        lutPrefs = lutPrefs.toggleFavorite(id)
+        _state.update { it.copy(favoriteLutIds = lutPrefs.favoriteLutIds.toSet()) }
+        persistLutPrefs()
+    }
+
+    /** 记一次 LUT 最近使用（按最近使用排序用） */
+    private fun recordLutUse(id: String) {
+        lutPrefs = lutPrefs.touchRecent(id)
+        _state.update { it.copy(recentLutIds = lutPrefs.recentLutIds) }
+        persistLutPrefs()
+    }
+
+    private fun persistLutPrefs() {
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { PresetPrefsStore.save(prefsFile(), lutPrefs) } }
+        }
+    }
+
+    private fun prefsFile(): File = File(getApplication<Application>().filesDir, "preset_prefs.json")
+
+    private fun recentFile(): File = File(getApplication<Application>().filesDir, "recent.json")
 
     /** 用户从相册或文件选择器选中一张图片 */
     fun onImageSelected(uri: Uri) {
@@ -410,6 +561,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     renderPreview(_state.value.params)
                     refreshLutPreviews()
+                    sourceName = manager.displayNameOf(uri) ?: uri.lastPathSegment ?: "图片"
+                    recordRecent(uri, sourceName, _state.value.params)
                     loaded.rawInfo?.let { info ->
                         postMessage("已载入 ${info.summary}")
                     }
@@ -464,12 +617,212 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             geometry = current.geometry
         )
         if (applied == current) return
+        recipeBase = current
+        activeRecipe = recipe
+        recipeLutPath = lutPath
+        pushHistoryAndSet(applied)
+        _state.update { it.copy(recipeStrength = 1f, activeRecipeName = recipe.name) }
+        recipe.lutId?.let { id -> recordLutUse(id) }
+        postMessage("已应用配方：${recipe.name}（可在下方调配方强度）")
+    }
+
+    /**
+     * 调整当前配方的强度 0..1：从应用配方前的参数出发，对颜色类参数做线性插值；
+     * 强度 0 等于回到套用前，1 等于完整配方。构图 / 水印 / 局部蒙版 / 修复保持不变。
+     */
+    fun setRecipeStrength(strength: Float) {
+        val base = recipeBase
+        val recipe = activeRecipe
+        if (base == null || recipe == null) return
+        val t = strength.coerceIn(0f, 1f)
+        val current = _state.value.params
+        val target = recipe.params
+        val blended = blendRecipe(base, target, t, recipeLutPath)
+        // 保留「应用配方后」用户可能改过的水印 / 构图等非颜色项
+        val merged = blended.copy(
+            watermark = current.watermark,
+            geometry = current.geometry,
+            frame = current.frame,
+            healSpots = current.healSpots,
+            localMasks = current.localMasks,
+            lens = current.lens,
+            overlay = current.overlay
+        )
+        _state.update { it.copy(params = merged, recipeStrength = t) }
+    }
+
+    private fun blendRecipe(base: EditParams, recipe: EditParams, t: Float, lutPath: String?): EditParams {
+        val ba = base.adjustments
+        val ra = recipe.adjustments
+        fun l(a: Float, b: Float): Float = a + (b - a) * t
+        val adj = Adjustments(
+            brightness = l(ba.brightness, ra.brightness),
+            exposure = l(ba.exposure, ra.exposure),
+            contrast = l(ba.contrast, ra.contrast),
+            highlights = l(ba.highlights, ra.highlights),
+            shadows = l(ba.shadows, ra.shadows),
+            whites = l(ba.whites, ra.whites),
+            blacks = l(ba.blacks, ra.blacks),
+            temperature = l(ba.temperature, ra.temperature),
+            tint = l(ba.tint, ra.tint),
+            vibrance = l(ba.vibrance, ra.vibrance),
+            saturation = l(ba.saturation, ra.saturation),
+            vignette = l(ba.vignette, ra.vignette),
+            grain = l(ba.grain, ra.grain),
+            grainSize = l(ba.grainSize, ra.grainSize)
+        )
+        val detail = DetailAdjustments(
+            sharpen = l(base.detail.sharpen, recipe.detail.sharpen),
+            clarity = l(base.detail.clarity, recipe.detail.clarity),
+            dehaze = l(base.detail.dehaze, recipe.detail.dehaze),
+            denoise = l(base.detail.denoise, recipe.detail.denoise),
+            texture = l(base.detail.texture, recipe.detail.texture)
+        )
+        val film = FilmEffects(
+            glow = l(base.film.glow, recipe.film.glow),
+            lightLeak = l(base.film.lightLeak, recipe.film.lightLeak),
+            softFocus = l(base.film.softFocus, recipe.film.softFocus),
+            chroma = l(base.film.chroma, recipe.film.chroma)
+        )
+        val hsl = HslAdjustments().withBand(HslColor.RED, blendBand(base.hsl.red, recipe.hsl.red, t))
+            .withBand(HslColor.ORANGE, blendBand(base.hsl.orange, recipe.hsl.orange, t))
+            .withBand(HslColor.YELLOW, blendBand(base.hsl.yellow, recipe.hsl.yellow, t))
+            .withBand(HslColor.GREEN, blendBand(base.hsl.green, recipe.hsl.green, t))
+            .withBand(HslColor.AQUA, blendBand(base.hsl.aqua, recipe.hsl.aqua, t))
+            .withBand(HslColor.BLUE, blendBand(base.hsl.blue, recipe.hsl.blue, t))
+            .withBand(HslColor.PURPLE, blendBand(base.hsl.purple, recipe.hsl.purple, t))
+            .withBand(HslColor.MAGENTA, blendBand(base.hsl.magenta, recipe.hsl.magenta, t))
+        val grading = ColorGrading(
+            shadows = blendTone(base.colorGrading.shadows, recipe.colorGrading.shadows, t),
+            midtones = blendTone(base.colorGrading.midtones, recipe.colorGrading.midtones, t),
+            highlights = blendTone(base.colorGrading.highlights, recipe.colorGrading.highlights, t),
+            balance = l(base.colorGrading.balance, recipe.colorGrading.balance)
+        )
+        val curve = blendCurve(base.toneCurve, recipe.toneCurve, t)
+        val lutStrength = when {
+            recipe.lutPath != null || lutPath != null -> base.lutStrength + (recipe.lutStrength - base.lutStrength) * t
+            else -> base.lutStrength
+        }
+        return base.copy(
+            lutPath = if (recipe.lutStrength > 0f || recipe.lutPath != null) {
+                lutPath ?: base.lutPath
+            } else base.lutPath,
+            lutStrength = lutStrength,
+            adjustments = adj,
+            toneCurve = curve,
+            hsl = hsl,
+            colorGrading = grading,
+            detail = detail,
+            film = film
+        )
+    }
+
+    private fun blendBand(a: HslBand, b: HslBand, t: Float): HslBand = HslBand(
+        hue = a.hue + (b.hue - a.hue) * t,
+        saturation = a.saturation + (b.saturation - a.saturation) * t,
+        luminance = a.luminance + (b.luminance - a.luminance) * t
+    )
+
+    private fun blendTone(a: SplitTone, b: SplitTone, t: Float): SplitTone =
+        if (b.saturation <= 0f) a
+        else SplitTone(
+            hue = if (a.saturation <= 0f) b.hue else a.hue + (b.hue - a.hue) * t,
+            saturation = a.saturation + (b.saturation - a.saturation) * t
+        )
+
+    private fun blendCurve(a: ToneCurve, b: ToneCurve, t: Float): ToneCurve {
+        if (t >= 0.999f) return b
+        if (t <= 0.001f) return a
+        fun mix(pa: List<CurvePoint>, pb: List<CurvePoint>): List<CurvePoint> {
+            val ta = CurveMath.table(pa)
+            val tb = CurveMath.table(pb)
+            val points = ArrayList<CurvePoint>(8)
+            for (i in 0..7) {
+                val x = i / 7f
+                val idx = (x * 255f).roundToInt().coerceIn(0, 255)
+                val ya = ta[idx]
+                val yb = tb[idx]
+                points += CurvePoint(x, (ya + (yb - ya) * t).coerceIn(0f, 1f))
+            }
+            return ToneCurve.sanitize(points)
+        }
+        return ToneCurve(
+            master = mix(a.master, b.master),
+            red = mix(a.red, b.red),
+            green = mix(a.green, b.green),
+            blue = mix(a.blue, b.blue)
+        )
+    }
+
+    /** 把一次参数变化记为历史并直接写入（配方走这里，不受 450ms 合并影响） */
+    private fun pushHistoryAndSet(params: EditParams) {
+        val current = _state.value.params
         undoStack.addLast(current)
         while (undoStack.size > MAX_HISTORY) undoStack.removeFirst()
         redoStack.clear()
         lastHistoryAt = 0L
-        _state.update { it.copy(params = applied, canUndo = true, canRedo = false) }
-        postMessage("已应用配方：${recipe.name}")
+        _state.update { it.copy(params = params, canUndo = true, canRedo = false) }
+    }
+
+    // ---------------------------------------------------------------- 自动校色 / 自动拉直    // ---------------------------------------------------------------- 自动校色 / 自动拉直
+
+    /**
+     * 自动校色：采样统计当前原图，自动给出曝光 / 对比 / 高光 / 阴影 / 白黑色阶 / 色温 / 色调。
+     * 纯本机直方图统计（不联网、不用模型），可撤销、可继续微调。
+     */
+    fun autoTone() {
+        val source = previewSource
+        if (source == null) {
+            postMessage("请先选择一张图片")
+            return
+        }
+        viewModelScope.launch {
+            val suggestion = runCatching { manager.autoTone(source) }.getOrNull()
+            if (suggestion == null) {
+                postMessage("自动校色失败")
+                return@launch
+            }
+            if (AutoTone.isSmall(suggestion)) {
+                postMessage("画面已经很均衡，自动校色变化很小")
+                return@launch
+            }
+            val current = _state.value.params
+            val merged = current.adjustments.copy(
+                exposure = suggestion.exposure,
+                contrast = suggestion.contrast,
+                highlights = suggestion.highlights,
+                shadows = suggestion.shadows,
+                whites = suggestion.whites,
+                blacks = suggestion.blacks,
+                temperature = suggestion.temperature,
+                tint = suggestion.tint
+            )
+            setParams(current.copy(adjustments = merged))
+            postMessage(
+                "自动校色：曝光 " + String.format(Locale.US, "%+.2f", suggestion.exposure / 50f) + "EV" +
+                    " · 对比 " + suggestion.contrast.roundToInt() +
+                    " · 色温 " + suggestion.temperature.roundToInt() +
+                    " · 色调 " + suggestion.tint.roundToInt()
+            )
+        }
+    }
+
+    /** 自动拉直：统计画面中近水平边缘的倾角，自动写入拉直角度 */
+    fun autoStraighten() {
+        val source = previewSource
+        if (source == null) {
+            postMessage("请先选择一张图片")
+            return
+        }
+        viewModelScope.launch {
+            val result = runCatching { manager.autoStraighten(source) }.getOrNull() ?: return@launch
+            if (result.confidence < 0.15f || kotlin.math.abs(result.straighten) < 0.3f) {
+                postMessage("没有检测到明显的倾斜（置信度 ${(result.confidence * 100).roundToInt()}%）")
+                return@launch
+            }
+            updateGeometry { it.copy(straighten = result.straighten.coerceIn(-45f, 45f)) }
+            postMessage("自动拉直：${String.format(Locale.US, "%+.1f", result.straighten)}°（置信度 ${(result.confidence * 100).roundToInt()}%）")
+        }
     }
 
     // ---------------------------------------------------------------- 白平衡吸管 / 直方图
@@ -658,6 +1011,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(brushRadius = radius.coerceIn(0.01f, 0.4f)) }
     }
 
+    /** 调整画笔硬度 0.1..1（内部满强度半径占比） */
+    fun setBrushHardness(hardness: Float) {
+        _state.update { it.copy(brushHardness = hardness.coerceIn(0.1f, 1f)) }
+    }
+
+    /** 调整画笔流量 0.05..1（新落笔的强度） */
+    fun setBrushFlow(flow: Float) {
+        _state.update { it.copy(brushFlow = flow.coerceIn(0.05f, 1f)) }
+    }
+
+    /** 切换画笔擦除模式（落笔写进 eraseStamps，从已画区域里减去） */
+    fun toggleMaskErase() {
+        _state.update { it.copy(maskEraseMode = !it.maskEraseMode) }
+    }
+
     /** 预览区取点：把归一化坐标应用到当前选中的蒙版 */
     fun onMaskTap(u: Float, v: Float) {
         val state = _state.value
@@ -669,8 +1037,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 postMessage("已设置蒙版中心")
             }
             MaskType.BRUSH -> {
-                val stamp = BrushStamp(u = u, v = v, radius = state.brushRadius, strength = 1f)
-                updateMask(id) { it.copy(stamps = it.stamps + stamp) }
+                val stamp = BrushStamp(
+                    u = u, v = v,
+                    radius = state.brushRadius,
+                    strength = state.brushFlow,
+                    hardness = state.brushHardness
+                )
+                if (state.maskEraseMode) {
+                    updateMask(id) { it.copy(eraseStamps = it.eraseStamps + stamp) }
+                } else {
+                    updateMask(id) { it.copy(stamps = it.stamps + stamp) }
+                }
             }
             MaskType.LINEAR -> {
                 // 线性渐变：点按位置换算成渐变中心位置（沿当前角度投影）
@@ -1009,8 +1386,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     // ---------------------------------------------------------------- 导出
 
-    /** 导出当前图片到系统相册 */
-    fun export(format: ImageExporter.Format, quality: Int, keepExif: Boolean) {
+    /** 导出当前图片到系统相册（带完整导出选项：格式 / 尺寸 / 命名 / 目录 / EXIF / GPS） */
+    fun export(settings: ExportSettings) {
         val uri = sourceUri
         if (uri == null) {
             postMessage("请先选择一张图片")
@@ -1020,14 +1397,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val exifInfo = exif
         viewModelScope.launch {
             _state.update { it.copy(isExporting = true) }
-            runCatching { manager.export(uri, params, exifInfo, format, quality, keepExif) }
+            runCatching {
+                manager.export(uri, params, exifInfo, settings.format, settings.quality, settings.keepExif, settings)
+            }
                 .onSuccess { result ->
-                    val note = when {
-                        result.losslessCopy -> "（未做编辑，原图无损复制，未重新压缩）"
-                        result.downscaled -> "（内存不足，已降采样保存）"
-                        else -> ""
+                    val note = buildString {
+                        if (result.losslessCopy) append("（未做编辑，原图无损复制，未重新压缩）")
+                        else if (result.downscaled) append("（内存不足，已降采样保存）")
+                        else if (result.resized) append("（已按设置缩小长边）")
+                        if (result.encoder.isNotEmpty()) append(" · ").append(result.encoder)
                     }
-                    postMessage("已保存：Pictures/LUTDemo/${result.displayName}$note")
+                    postMessage("已保存：${result.relativePath}/${result.displayName}$note")
                 }
                 .onFailure { error ->
                     postMessage("导出失败：${error.message}")
@@ -1037,16 +1417,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * 批量导出：把当前参数依次套到多张图片上。
+     * 批量导出：把当前参数依次套到多张图片上（支持相册多选，也支持「批量 RAW」用 SAF 多选）。
      *
      * 每张图独立读取 EXIF（保证 EXIF 水印与「保留 EXIF」逐张正确），
      * 进度写到 state 里供 UI 显示，可随时取消（当前这张处理完即停）。
      */
     fun exportBatch(
         uris: List<Uri>,
-        format: ImageExporter.Format,
-        quality: Int,
-        keepExif: Boolean,
+        settings: ExportSettings,
         paramsOverride: EditParams? = null
     ) {
         if (uris.isEmpty()) {
@@ -1069,13 +1447,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             var success = 0
             var failed = 0
             try {
-                for (uri in uris) {
+                uris.forEachIndexed { index, uri ->
                     ensureActive()
                     val imageExif = runCatching {
                         withContext(Dispatchers.IO) { com.example.lutdemo.core.ExifReader.read(application, uri) }
                     }.getOrNull()
                     val result = runCatching {
-                        manager.export(uri, params, imageExif, format, quality, keepExif)
+                        manager.export(
+                            uri, params, imageExif, settings.format, settings.quality,
+                            settings.keepExif, settings, seq = index + 1
+                        )
                     }
                     if (result.isSuccess) success++ else failed++
                     _state.update { it.copy(batchDone = success + failed, batchFailed = failed) }
@@ -1104,6 +1485,83 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun cancelBatch() {
         batchJob?.cancel()
         batchJob = null
+    }
+
+    // ---------------------------------------------------------------- 对比拼图 / 导出 LUT / XMP / 最近编辑
+
+    /** 导出前后对比拼图（原图 + 效果图横向 / 纵向拼接）到相册 */
+    fun exportCompare(layout: CompareExporter.Layout) {
+        val before = _state.value.sourcePreview
+        val after = _state.value.processed
+        if (before == null || after == null) {
+            postMessage("请先选择图片并等待预览完成")
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isExporting = true) }
+            runCatching { manager.exportCompare(before, after, exif, layout) }
+                .onSuccess { postMessage("对比拼图已保存：${it.relativePath}/${it.displayName}") }
+                .onFailure { postMessage("对比拼图导出失败：${it.message}") }
+            _state.update { it.copy(isExporting = false) }
+        }
+    }
+
+    /** 把当前调色配方导出成 3D LUT（.cube，33³，只含颜色效果） */
+    fun exportCube(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val title = "LUTdemo_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                    manager.exportCube(uri, _state.value.params, title)
+                }
+            }.onSuccess {
+                postMessage("已导出 3D LUT：.cube（33³，只含 LUT / 光效 / 曲线 / 混色 / 分级）")
+            }.onFailure {
+                postMessage("导出 LUT 失败：${it.message}")
+            }
+        }
+    }
+
+    /** 导入 Lightroom / Camera Raw 的 .xmp 预设：映射成当前参数（保留构图 / 水印等非颜色设置） */
+    fun importXmp(uri: Uri) {
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { manager.parseXmp(uri) } }
+                .onSuccess { parsed ->
+                    val current = _state.value.params
+                    val merged = current.copy(
+                        lutPath = null,
+                        lutStrength = 1f,
+                        adjustments = parsed.adjustments,
+                        toneCurve = parsed.toneCurve,
+                        hsl = parsed.hsl,
+                        colorGrading = parsed.colorGrading,
+                        detail = parsed.detail,
+                        film = parsed.film
+                    )
+                    setParams(merged)
+                    postMessage("已导入 Lightroom 预设：${XmpPreset.describe(parsed)}")
+                }
+                .onFailure { postMessage("导入 XMP 失败：${it.message}") }
+        }
+    }
+
+    /** 重新打开最近编辑过的图片（图片被系统清理 / 授权失效时提示重新选择） */
+    fun openRecent(edit: RecentEdit) {
+        val uri = runCatching { Uri.parse(edit.uri) }.getOrNull()
+        if (uri == null) {
+            postMessage("无法打开该图片，请重新选择")
+            return
+        }
+        loadImage(uri, presetParams = edit.params)
+    }
+
+    private fun recordRecent(uri: Uri, name: String, params: EditParams) {
+        val item = RecentEdit(uri.toString(), name, System.currentTimeMillis(), params)
+        val list = RecentStore.upsert(_state.value.recentEdits, item)
+        _state.update { it.copy(recentEdits = list) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { RecentStore.save(recentFile(), list) } }
+        }
     }
 
     // ---------------------------------------------------------------- 内部

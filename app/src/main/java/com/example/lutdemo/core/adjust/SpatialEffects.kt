@@ -27,6 +27,7 @@ object SpatialEffects {
         val clarity: Float,
         val dehaze: Float,
         val denoise: Float,
+        val texture: Float,
         val glow: Float,
         val softFocus: Float,
         val chroma: Float,
@@ -35,7 +36,7 @@ object SpatialEffects {
         val usesLarge: Boolean
             get() = clarity != 0f || dehaze != 0f || glow != 0f || softFocus != 0f
         val usesSmall: Boolean
-            get() = denoise != 0f || sharpen != 0f
+            get() = denoise != 0f || sharpen != 0f || texture != 0f
     }
 
     fun isNeutral(detail: DetailAdjustments, film: FilmEffects): Boolean =
@@ -53,6 +54,7 @@ object SpatialEffects {
             clarity = detail.clarity.coerceIn(-100f, 100f) / 100f,
             dehaze = detail.dehaze.coerceIn(-100f, 100f) / 100f,
             denoise = detail.denoise.coerceIn(0f, 100f) / 100f,
+            texture = detail.texture.coerceIn(-100f, 100f) / 100f,
             glow = film.glow.coerceIn(0f, 100f) / 100f,
             softFocus = film.softFocus.coerceIn(0f, 100f) / 100f,
             chroma = film.chroma.coerceIn(0f, 100f) / 100f,
@@ -239,6 +241,16 @@ object SpatialEffects {
                     cr += (lgR - cr) * k
                     cg += (lgG - cg) * k
                     cb += (lgB - cb) * k
+                }
+
+                // 5.5) 纹理：高频细纹反差（3×3 邻域差），与清晰度的中频局部对比分离
+                if (p.texture != 0f) {
+                    val lum = luma(cr, cg, cb)
+                    val smLum = luma(smR, smG, smB)
+                    val delta = (lum - smLum) * p.texture * 1.25f
+                    cr += delta
+                    cg += delta
+                    cb += delta
                 }
 
                 // 6) 锐化：USM（原图 - 3×3 模糊）

@@ -10,6 +10,7 @@ package com.example.lutdemo.core.raw
  * @param previewHeight 实际用于编辑的位图高
  * @param nativeDecode  是否走的原生解码（LibRaw / DNG 解拜耳；false 表示内嵌 JPEG 预览）
  * @param downscaled    原生解码时是否因内存不足退回半尺寸（导出结果提示用）
+ * @param wbKelvin      由相机白平衡增益换算出的机内白平衡色温（近似值，单位 K）
  */
 data class RawInfo(
     val kind: String,
@@ -18,7 +19,8 @@ data class RawInfo(
     val previewWidth: Int = 0,
     val previewHeight: Int = 0,
     val nativeDecode: Boolean = false,
-    val downscaled: Boolean = false
+    val downscaled: Boolean = false,
+    val wbKelvin: Int? = null
 ) {
     /** 内嵌预览长边太小（小于 1024px）时提醒用户；原生解码没有这个问题 */
     val lowResolution: Boolean
@@ -30,6 +32,9 @@ data class RawInfo(
             append("RAW · ").append(kind)
             if (nativeDecode) {
                 append(" · 原生解码 ").append(previewWidth).append('×').append(previewHeight)
+                if (wbKelvin != null && wbKelvin > 0) {
+                    append(" · 机内白平衡 ≈ ").append(wbKelvin).append('K')
+                }
                 return@buildString
             }
             val hasRawSize = rawWidth != null && rawHeight != null && rawWidth > 0 && rawHeight > 0

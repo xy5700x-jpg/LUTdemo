@@ -9,16 +9,18 @@ import kotlinx.serialization.Serializable
  * - clarity   清晰度：中大半径局部对比度 -100..100
  * - dehaze    去雾：暗通道近似，负值加雾 -100..100
  * - denoise   降噪：边缘保持的 3×3 平滑 0..100
+ * - texture   纹理：高频细纹反差（与清晰度的中频局部对比分离） -100..100
  */
 @Serializable
 data class DetailAdjustments(
     val sharpen: Float = 0f,
     val clarity: Float = 0f,
     val dehaze: Float = 0f,
-    val denoise: Float = 0f
+    val denoise: Float = 0f,
+    val texture: Float = 0f
 ) {
     val isNeutral: Boolean
-        get() = sharpen == 0f && clarity == 0f && dehaze == 0f && denoise == 0f
+        get() = sharpen == 0f && clarity == 0f && dehaze == 0f && denoise == 0f && texture == 0f
 }
 
 /**
@@ -61,7 +63,7 @@ data class FrameConfig(
     val captionSizePercent: Float = 2.2f
 )
 
-/** 局部调整可用的参数集合（-100..100，中性值 0） */
+/** 局部调整可用的参数集合（-100..100，中性值 0；模糊 / 马赛克 0..100，0 表示不处理） */
 @Serializable
 data class LocalAdjustments(
     val exposure: Float = 0f,
@@ -69,11 +71,21 @@ data class LocalAdjustments(
     val temperature: Float = 0f,
     val tint: Float = 0f,
     val saturation: Float = 0f,
-    val vibrance: Float = 0f
+    val vibrance: Float = 0f,
+    /** 局部模糊 0..100（移轴 / 背景虚化 / 隐私打码） */
+    val blur: Float = 0f,
+    /** 局部马赛克 0..100（强度即马赛克块大小） */
+    val mosaic: Float = 0f
 ) {
     val isNeutral: Boolean
         get() = exposure == 0f && contrast == 0f && temperature == 0f &&
-            tint == 0f && saturation == 0f && vibrance == 0f
+            tint == 0f && saturation == 0f && vibrance == 0f &&
+            blur == 0f && mosaic == 0f
+
+    /** 是否只有空间类效果（模糊 / 马赛克），没有调色参数 */
+    val hasSpatialOnly: Boolean
+        get() = isToneNeutral && saturation == 0f && vibrance == 0f &&
+            (blur != 0f || mosaic != 0f)
 
     /** 只影响逐通道色调映射的部分是否中性（可跳过建表） */
     val isToneNeutral: Boolean
@@ -102,7 +114,9 @@ data class BrushStamp(
     val u: Float = 0.5f,
     val v: Float = 0.5f,
     val radius: Float = 0.08f,
-    val strength: Float = 1f
+    val strength: Float = 1f,
+    /** 硬度 0.1..1：内部满强度半径占比，越大边缘越硬 */
+    val hardness: Float = 0.55f
 )
 
 /**
@@ -132,11 +146,19 @@ data class LocalMask(
     val invert: Boolean = false,
     /** 画笔笔触列表 */
     val stamps: List<BrushStamp> = emptyList(),
+    /** 画笔擦除笔触（从画好的区域里减去） */
+    val eraseStamps: List<BrushStamp> = emptyList(),
+    /** 蒙版密度 0f..1f：整体权重缩放（1 为满效） */
+    val density: Float = 1f,
     val adjustments: LocalAdjustments = LocalAdjustments()
 ) {
     /** 区域是否足以产生效果（画笔至少要有一个笔触） */
     val hasArea: Boolean
         get() = type != MaskType.BRUSH || stamps.isNotEmpty()
+
+    /** 是否包含空间类效果（模糊 / 马赛克） */
+    val hasSpatialEffect: Boolean
+        get() = enabled && hasArea && (adjustments.blur > 0f || adjustments.mosaic > 0f)
 
     /** 是否真的会改变画面：启用、有区域、且参数非中性 */
     val isEffective: Boolean

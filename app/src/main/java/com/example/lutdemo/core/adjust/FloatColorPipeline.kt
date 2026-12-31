@@ -110,6 +110,37 @@ object FloatColorPipeline {
             bs[i] = (color and 0xFF) / 255f
         }
 
+        runFloat(rs, gs, bs, width, rows, yOffset, fullHeight, prepared, total)
+
+        // 8) 单次 8bit 量化 + Bayer 抖动
+        for (i in 0 until total) {
+            val localY = i / width
+            val x = i - localY * width
+            val gy = (yOffset + localY) and 7
+            val dither = BAYER8[(gy shl 3) or (x and 7)] / 64f - 0.5f
+            val alpha = pixels[i] and 0xFF000000.toInt()
+            val r = quantize(rs[i], dither)
+            val g = quantize(gs[i], dither)
+            val b = quantize(bs[i], dither)
+            pixels[i] = alpha or (r shl 16) or (g shl 8) or b
+        }
+    }
+
+    /**
+     * 浮点管线主体：LUT → 色调映射 → 跨通道颜色运算 → 漏光 → 颗粒 → 暗角 → 局部蒙版。
+     * 输入输出都是 0..1 浮点；[applyBand] 之后量化到 8bit，[applyBand16] 量化到 16bit。
+     */
+    private fun runFloat(
+        rs: FloatArray,
+        gs: FloatArray,
+        bs: FloatArray,
+        width: Int,
+        rows: Int,
+        yOffset: Int,
+        fullHeight: Int,
+        prepared: Prepared,
+        total: Int
+    ) {
         // 1) 3D LUT（三线性插值 + 强度混合，浮点域）
         val lut = prepared.lut
         if (lut != null) {
@@ -155,19 +186,75 @@ object FloatColorPipeline {
                 yOffset = yOffset, fullHeight = fullHeight, prepared = masks, count = total
             )
         }
+    }
 
-        // 8) 单次 8bit 量化 + Bayer 抖动
+    /**
+     * 16bit 输出路径：与 [applyBand] 完全相同的浮点管线，但最后量化到 0..65535（不做 8bit 舍入）。
+     * 用于 16bit TIFF 导出——调色全程浮点，只在最后一步写 16bit，不再经过 8bit 位图。
+     */
+    fun applyBand16(
+        pixels: IntArray,
+        width: Int,
+        rows: Int,
+        yOffset: Int,
+        fullHeight: Int,
+        prepared: Prepared?,
+        outR: ShortArray,
+        outG: ShortArray,
+        outB: ShortArray,
+        count: Int = pixels.size
+    ) {
+        if (width <= 0 || rows <= 0) return
+        val total = count.coerceIn(0, minOf(pixels.size, width * rows, outR.size, outG.size, outB.size))
+        if (total <= 0) return
+
+        val rs = FloatArray(total)
+        val gs = FloatArray(total)
+        val bs = FloatArray(total)
         for (i in 0 until total) {
-            val localY = i / width
-            val x = i - localY * width
-            val gy = (yOffset + localY) and 7
-            val dither = BAYER8[(gy shl 3) or (x and 7)] / 64f - 0.5f
-            val alpha = pixels[i] and 0xFF000000.toInt()
-            val r = quantize(rs[i], dither)
-            val g = quantize(gs[i], dither)
-            val b = quantize(bs[i], dither)
-            pixels[i] = alpha or (r shl 16) or (g shl 8) or b
+            val color = pixels[i]
+            rs[i] = ((color shr 16) and 0xFF) / 255f
+            gs[i] = ((color shr 8) and 0xFF) / 255f
+            bs[i] = (color and 0xFF) / 255f
         }
+        if (prepared != null) {
+            runFloat(rs, gs, bs, width, rows, yOffset, fullHeight, prepared, total)
+        }
+        for (i in 0 until total) {
+            outR[i] = quantize16(rs[i])
+            outG[i] = quantize16(gs[i])
+            outB[i] = quantize16(bs[i])
+        }
+    }
+
+    private fun quantize16(value: Float): Short {
+        val v = (value * 65535f + 0.5f).toInt()
+        return (if (v < 0) 0 else if (v > 65535) 65535 else v).toShort()
+    }
+
+    /**
+     * 只映射单个颜色（LUT + 色调映射 + 跨通道颜色运算，跳过空间类效果）。
+     * 用于把当前调色配方导出成 3D LUT（.cube）：空间效果（颗粒 / 漏光 / 暗角 / 蒙版）
+     * 本来就无法用 3D LUT 表示，导出时由调用方把这些参数置为中性。
+     */
+    fun mapColor(prepared: Prepared, r: Float, g: Float, b: Float): FloatArray {
+        val rs = floatArrayOf(r.coerceIn(0f, 1f))
+        val gs = floatArrayOf(g.coerceIn(0f, 1f))
+        val bs = floatArrayOf(b.coerceIn(0f, 1f))
+        val lut = prepared.lut
+        if (lut != null) applyLut(rs, gs, bs, lut, prepared.lutStrength, 1)
+        val tone = prepared.tone
+        if (tone != null) {
+            rs[0] = ToneLutBuilder.sample(tone.r, rs[0])
+            gs[0] = ToneLutBuilder.sample(tone.g, gs[0])
+            bs[0] = ToneLutBuilder.sample(tone.b, bs[0])
+        }
+        prepared.colorOps?.applyFloat(rs, gs, bs, 1)
+        return floatArrayOf(
+            rs[0].coerceIn(0f, 1f),
+            gs[0].coerceIn(0f, 1f),
+            bs[0].coerceIn(0f, 1f)
+        )
     }
 
     private fun quantize(value: Float, dither: Float): Int {

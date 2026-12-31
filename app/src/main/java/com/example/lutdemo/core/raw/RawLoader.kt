@@ -252,6 +252,9 @@ object RawLoader {
             }
         }
         // LibRaw 已按相机方向自动旋正（user_flip = -1），这里方向直接视为 NORMAL
+        val wbKelvin = decoded.camMul?.let { mul ->
+            if (mul.size >= 3) ColorTemperature.fromGains(mul[0], mul[1], mul[2]) else null
+        }
         val info = RawInfo(
             kind = kind.label,
             rawWidth = decoded.rawWidth,
@@ -259,7 +262,8 @@ object RawLoader {
             previewWidth = bitmap.width,
             previewHeight = bitmap.height,
             nativeDecode = true,
-            downscaled = !preview && decoded.halfSize
+            downscaled = !preview && decoded.halfSize,
+            wbKelvin = wbKelvin
         )
         return RawLoaded(
             bitmap = bitmap,

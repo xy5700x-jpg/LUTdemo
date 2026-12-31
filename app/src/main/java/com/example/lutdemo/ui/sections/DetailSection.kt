@@ -29,6 +29,12 @@ fun DetailSection(state: EditorUiState, viewModel: EditorViewModel) {
             onChange = { v -> viewModel.updateDetail { it.copy(clarity = v) } }
         )
         AdjustSlider(
+            label = "纹理",
+            value = detail.texture,
+            valueRange = -100f..100f,
+            onChange = { v -> viewModel.updateDetail { it.copy(texture = v) } }
+        )
+        AdjustSlider(
             label = "去雾",
             value = detail.dehaze,
             valueRange = -100f..100f,
@@ -41,7 +47,7 @@ fun DetailSection(state: EditorUiState, viewModel: EditorViewModel) {
             onChange = { v -> viewModel.updateDetail { it.copy(denoise = v) } }
         )
         Text(
-            text = "锐化 = USM 小半径反差增强；清晰度 = 中灰加权的局部对比度；" +
+            text = "锐化 = USM 小半径反差增强；清晰度 = 中灰加权的局部对比度；纹理 = 高频细纹反差（与清晰度分离）；" +
                 "去雾用暗通道近似（负值加雾）；降噪是边缘保持的 3×3 平滑。" +
                 "模糊半径按画面短边比例换算，预览与导出观感一致。",
             style = MaterialTheme.typography.bodySmall,

@@ -51,7 +51,9 @@ fun LutGallery(
     onSelect: (LutPreview) -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
-    originalThumb: android.graphics.Bitmap? = null
+    originalThumb: android.graphics.Bitmap? = null,
+    favorites: Set<String> = emptySet(),
+    onToggleFavorite: ((LutPreview) -> Unit)? = null
 ) {
     var selectedGroup by rememberSaveable { mutableStateOf<String?>(null) }
     val groups = remember(previews) {
@@ -105,7 +107,9 @@ fun LutGallery(
                     title = preview.name,
                     bitmap = preview.thumb,
                     selected = preview.path == selectedPath,
-                    onClick = { onSelect(preview) }
+                    onClick = { onSelect(preview) },
+                    favorite = preview.id in favorites,
+                    onToggleFavorite = onToggleFavorite?.let { { it(preview) } }
                 )
             }
         }
@@ -118,7 +122,9 @@ private fun LutThumb(
     title: String,
     bitmap: android.graphics.Bitmap?,
     selected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    favorite: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null
 ) {
     Column(
         modifier = Modifier
@@ -143,6 +149,17 @@ private fun LutThumb(
                     contentDescription = title,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop
+                )
+            }
+            if (onToggleFavorite != null) {
+                Text(
+                    text = if (favorite) "\u2605" else "\u2606",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (favorite) Color(0xFFFFC107) else Color(0xCCFFFFFF),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 2.dp, end = 4.dp)
+                        .clickable(onClick = onToggleFavorite)
                 )
             }
         }

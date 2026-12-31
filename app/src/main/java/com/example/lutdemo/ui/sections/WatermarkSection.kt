@@ -3,9 +3,12 @@ package com.example.lutdemo.ui.sections
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -30,7 +33,8 @@ import kotlin.math.roundToInt
 fun WatermarkSection(
     config: WatermarkConfig,
     exif: ExifInfo?,
-    viewModel: EditorViewModel
+    viewModel: EditorViewModel,
+    onPickLogo: () -> Unit = {}
 ) {
     SectionCard(title = "水印") {
         ChipSelector(
@@ -133,5 +137,61 @@ fun WatermarkSection(
                 )
             }
         }
+    }
+
+    SectionCard(title = "图片水印（logo）") {
+        if (config.imagePath == null) {
+            OutlinedButton(onClick = onPickLogo, modifier = Modifier.fillMaxWidth()) {
+                Text("选择 logo 图片（PNG 透明底最佳）")
+            }
+        } else {
+            Text(
+                text = "当前 logo：${config.imagePath.substringAfterLast('/')}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            AdjustSlider(
+                label = "logo 宽度（短边占比 %）",
+                value = config.imageScalePercent,
+                valueRange = 2f..40f,
+                valueText = String.format(Locale.US, "%.1f%%", config.imageScalePercent),
+                onChange = { v -> viewModel.updateWatermark { it.copy(imageScalePercent = v) } }
+            )
+            AdjustSlider(
+                label = "logo 不透明度",
+                value = config.imageOpacity * 100f,
+                valueRange = 0f..100f,
+                valueText = "${(config.imageOpacity * 100).roundToInt()}%",
+                onChange = { v -> viewModel.updateWatermark { it.copy(imageOpacity = v / 100f) } }
+            )
+            AdjustSlider(
+                label = "logo 边距（短边占比 %）",
+                value = config.imageMarginPercent,
+                valueRange = 0f..10f,
+                valueText = String.format(Locale.US, "%.1f%%", config.imageMarginPercent),
+                onChange = { v -> viewModel.updateWatermark { it.copy(imageMarginPercent = v) } }
+            )
+            ChipSelector(
+                options = listOf(
+                    WatermarkPosition.TOP_LEFT to "左上",
+                    WatermarkPosition.TOP_RIGHT to "右上",
+                    WatermarkPosition.BOTTOM_LEFT to "左下",
+                    WatermarkPosition.BOTTOM_RIGHT to "右下",
+                    WatermarkPosition.CENTER to "居中"
+                ),
+                selected = config.imagePosition,
+                onSelect = { position -> viewModel.updateWatermark { it.copy(imagePosition = position) } }
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onPickLogo) { Text("更换 logo") }
+                TextButton(onClick = viewModel::clearWatermarkLogo) { Text("移除 logo") }
+            }
+        }
+        Text(
+            text = "图片水印与上面文字水印互相独立：可只放 logo、只放文字，或两者同时出现。" +
+                "logo 按短边百分比缩放，预览与全尺寸导出一致。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

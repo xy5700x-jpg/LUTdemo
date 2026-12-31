@@ -1,11 +1,14 @@
 package com.example.lutdemo.core.watermark
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import com.example.lutdemo.core.ExifInfo
+import java.io.File
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * 文字水印绘制器。
@@ -37,7 +40,8 @@ object WatermarkRenderer {
      */
     fun render(bitmap: Bitmap, config: WatermarkConfig, exif: ExifInfo?): Bitmap {
         val text = resolveText(config, exif)
-        if (text.isEmpty()) return bitmap
+        val logoPath = config.imagePath?.takeIf { it.isNotBlank() && File(it).isFile }
+        if (text.isEmpty() && logoPath == null) return bitmap
 
         val target: Bitmap = if (bitmap.isMutable) {
             bitmap
@@ -46,6 +50,17 @@ object WatermarkRenderer {
         }
 
         val shortSide = min(target.width, target.height).toFloat()
+        if (text.isNotEmpty()) {
+            drawText(target, text, config, shortSide)
+        }
+        if (logoPath != null) {
+            runCatching { drawLogo(target, config, logoPath, shortSide) }
+        }
+        return target
+    }
+
+    /** 画文字水印（沿用原有逻辑） */
+    private fun drawText(target: Bitmap, text: String, config: WatermarkConfig, shortSide: Float) {
         val margin = shortSide * (config.marginPercent.coerceIn(0f, 20f) / 100f)
         val paint = createPaint(config, shortSide)
 
@@ -79,7 +94,48 @@ object WatermarkRenderer {
         }
 
         Canvas(target).drawText(text, x, y, paint)
-        return target
+    }
+
+    /**
+     * 画图片水印（logo）：宽度按短边百分比换算，等比缩放；边距 / 位置独立于文字。
+     */
+    private fun drawLogo(target: Bitmap, config: WatermarkConfig, path: String, shortSide: Float) {
+        val desiredW = (shortSide * (config.imageScalePercent.coerceIn(1f, 60f) / 100f)).roundToInt().coerceAtLeast(8)
+        // 先读尺寸算采样率，避免把 4000px 的 logo 原图整个解码进内存
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= desiredW) sample *= 2
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeFile(path, opts) ?: return
+        val scaledH = (decoded.height * (desiredW.toFloat() / decoded.width)).roundToInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(decoded, desiredW, scaledH, true)
+        if (scaled !== decoded) decoded.recycle()
+        try {
+            val margin = shortSide * (config.imageMarginPercent.coerceIn(0f, 20f) / 100f)
+            val x = when (config.imagePosition) {
+                WatermarkPosition.TOP_LEFT, WatermarkPosition.BOTTOM_LEFT -> margin
+                WatermarkPosition.TOP_RIGHT, WatermarkPosition.BOTTOM_RIGHT ->
+                    target.width - margin - scaled.width
+                WatermarkPosition.CENTER -> (target.width - scaled.width) / 2f
+            }
+            val y = when (config.imagePosition) {
+                WatermarkPosition.TOP_LEFT, WatermarkPosition.TOP_RIGHT -> margin
+                WatermarkPosition.BOTTOM_LEFT, WatermarkPosition.BOTTOM_RIGHT ->
+                    target.height - margin - scaled.height
+                WatermarkPosition.CENTER -> (target.height - scaled.height) / 2f
+            }
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                alpha = (config.imageOpacity.coerceIn(0f, 1f) * 255).roundToInt()
+            }
+            Canvas(target).drawBitmap(scaled, x, y, paint)
+        } finally {
+            scaled.recycle()
+        }
     }
 
     /**

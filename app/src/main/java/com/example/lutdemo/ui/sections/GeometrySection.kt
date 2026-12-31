@@ -32,6 +32,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.example.lutdemo.core.params.CropRect
 import com.example.lutdemo.core.params.Geometry
+import com.example.lutdemo.core.params.LensCorrection
 import com.example.lutdemo.ui.EditorUiState
 import com.example.lutdemo.ui.EditorViewModel
 import com.example.lutdemo.ui.components.AdjustSlider
@@ -111,6 +112,9 @@ fun GeometrySection(state: EditorUiState, viewModel: EditorViewModel) {
     }
 
     SectionCard(title = "拉直") {
+        OutlinedButton(onClick = viewModel::autoStraighten, modifier = Modifier.fillMaxWidth()) {
+            Text("自动拉直（检测画面倾斜）")
+        }
         AdjustSlider(
             label = "旋转角度",
             value = geometry.straighten,
@@ -148,6 +152,37 @@ fun GeometrySection(state: EditorUiState, viewModel: EditorViewModel) {
         }
         Text(
             text = "适合矫正拍建筑时的仰拍汇聚线：先拉直水平，再用透视把竖直边拉回平行。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    SectionCard(title = "镜头校正（手动）") {
+        val lens = state.params.lens
+        AdjustSlider(
+            label = "畸变（正 = 校正桶形，负 = 校正枕形）",
+            value = lens.distortion,
+            valueRange = -100f..100f,
+            onChange = { value -> viewModel.updateLens { it.copy(distortion = value) } }
+        )
+        AdjustSlider(
+            label = "暗角补偿（正 = 提亮四角，负 = 压暗四角）",
+            value = lens.vignette,
+            valueRange = -100f..100f,
+            onChange = { value -> viewModel.updateLens { it.copy(vignette = value) } }
+        )
+        AdjustSlider(
+            label = "色散（消除红蓝色边）",
+            value = lens.chromatic,
+            valueRange = -100f..100f,
+            onChange = { value -> viewModel.updateLens { it.copy(chromatic = value) } }
+        )
+        if (!lens.isNeutral) {
+            TextButton(onClick = { viewModel.updateLens { LensCorrection() } }) { Text("镜头校正归零") }
+        }
+        Text(
+            text = "纯径向模型 + 双线性重采样：畸变会自动缩放避免露黑角，暗角补偿只改四角亮度，色散分别缩放红 / 蓝通道。" +
+                "适合广角端去桶形、去暗角与去紫边；预览与全尺寸导出使用同一套变换。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

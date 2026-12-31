@@ -25,6 +25,7 @@ object NativeRaw {
     private external fun nativePrepare(handle: Long): Int
     private external fun nativeInfo(handle: Long): IntArray?
     private external fun nativeRenderToBitmap(handle: Long, bitmap: Bitmap): Int
+    private external fun nativeWhiteBalance(handle: Long): FloatArray?
     private external fun nativeClose(handle: Long)
 
     fun isAvailable(): Boolean = loaded
@@ -41,7 +42,9 @@ object NativeRaw {
         val rawWidth: Int,
         val rawHeight: Int,
         /** 是否按半尺寸解码（预览加速 / 全尺寸内存不足时的兜底） */
-        val halfSize: Boolean
+        val halfSize: Boolean,
+        /** 相机白平衡增益 cam_mul[4]（R / G / B / G2），用于换算机内白平衡色温 */
+        val camMul: FloatArray? = null
     )
 
     /**
@@ -88,13 +91,19 @@ object NativeRaw {
                 bitmap.recycle()
                 return null
             }
+            val camMul = try {
+                nativeWhiteBalance(handle)
+            } catch (t: Throwable) {
+                null
+            }
             return Decoded(
                 bitmap = bitmap,
                 width = width,
                 height = height,
                 rawWidth = if (info[3] > 0) info[3] else width,
                 rawHeight = if (info[4] > 0) info[4] else height,
-                halfSize = halfSize
+                halfSize = halfSize,
+                camMul = camMul
             )
         } finally {
             runCatching { nativeClose(handle) }

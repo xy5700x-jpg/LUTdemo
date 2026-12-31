@@ -86,14 +86,19 @@ data class EditParams(
     /** 局部蒙版（线性渐变 / 径向 / 画笔） */
     val localMasks: List<LocalMask> = emptyList(),
     /** 修复笔（克隆修复点，坐标基于源图） */
-    val healSpots: List<HealSpot> = emptyList()
+    val healSpots: List<HealSpot> = emptyList(),
+    /** 镜头校正：畸变 / 暗角补偿 / 色散 */
+    val lens: LensCorrection = LensCorrection(),
+    /** 双重曝光 / 纹理叠加 */
+    val overlay: OverlayConfig = OverlayConfig()
 ) {
     /** 除水印 / 几何 / 修复外，是否没有任何画面调整（LUT 也不算） */
     val hasNoColorEdits: Boolean
         get() = lutPath == null && adjustments.isNeutral &&
             toneCurve.isIdentity && hsl.isNeutral && colorGrading.isNeutral &&
             detail.isNeutral && film.isNeutral &&
-            localMasks.none { it.isEffective }
+            localMasks.none { it.isEffective } &&
+            overlay.isNeutral
 
     /**
      * 完全没有任何视觉改动（不含水印 / 几何 / 修复也都没有）：
@@ -106,6 +111,8 @@ data class EditParams(
             geometry.isIdentity && frame.enabled.not() &&
             (watermark.mode == WatermarkMode.NONE ||
                 (watermark.mode == WatermarkMode.CUSTOM && watermark.text.isBlank())) &&
+            !watermark.hasImage &&
             localMasks.none { it.isEffective } &&
-            healSpots.isEmpty()
+            healSpots.isEmpty() &&
+            lens.isNeutral && overlay.isNeutral
 }

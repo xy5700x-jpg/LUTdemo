@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import androidx.exifinterface.media.ExifInterface
 import com.example.lutdemo.core.ExifInfo
 import java.io.File
@@ -19,19 +20,25 @@ import java.util.Locale
 /**
  * 图片导出器：把位图写进系统相册（MediaStore），可选择保留原始 EXIF。
  *
- * 实现方式：先编码到 cacheDir 临时文件（这样可以先用 ExifInterface 写入 EXIF），
- * 再拷贝到 MediaStore 条目，避免对相册 Uri 做二次 EXIF 写入。
+ * 支持格式：
+ * - JPG：优先走内置 libjpeg-turbo（4:4:4 色度不降采样，可选质量），不可用时回退系统编码
+ * - PNG：无损 8bit
+ * - TIFF：16bit RGB 未压缩（无损；由 [Tiff16Writer] 流式写出）
+ *
+ * 导出选项统一由 [ExportSettings] 控制：长边尺寸、命名模板、相册子目录、是否保留 EXIF / GPS。
+ * 实现上先编码到 cacheDir 临时文件，再插入 MediaStore 拷贝数据，避免对相册 Uri 二次写入 EXIF。
  * 全部是阻塞 IO，请放到 IO 线程调用。
  */
 object ImageExporter {
 
-    /** 保存到相册的子目录：Pictures/LUTDemo */
-    private const val ALBUM_NAME = "LUTDemo"
+    /** 默认相册子目录：Pictures/LUTDemo */
+    const val DEFAULT_ALBUM = "LUTDemo"
 
     /** 导出格式 */
     enum class Format(val mimeType: String, val extension: String) {
         JPEG("image/jpeg", "jpg"),
-        PNG("image/png", "png")
+        PNG("image/png", "png"),
+        TIFF("image/tiff", "tiff")
     }
 
     /** 导出结果 */
@@ -43,19 +50,17 @@ object ImageExporter {
         /** 未做任何编辑时直接复制原文件字节（零重新压缩） */
         val losslessCopy: Boolean = false,
         /** 内存不足触发兜底降采样时为 true */
-        val downscaled: Boolean = false
+        val downscaled: Boolean = false,
+        /** 按导出设置主动缩小了长边 */
+        val resized: Boolean = false,
+        /** 实际使用的编码器说明（如 "JPEG 4:4:4"） */
+        val encoder: String = ""
     )
 
     /**
      * 保存位图到公共相册。
      *
-     * @param bitmap      要保存的位图
-     * @param format      导出格式
-     * @param quality     JPEG 质量 0..100（PNG 忽略此参数）
-     * @param exifSource  原始图片 Uri：保留 EXIF 时从这里读取（RAW 可能读不到，会回退到 exifInfo）
-     * @param keepExif    是否保留原始 EXIF（仅 JPEG 有效）
-     * @param exifInfo    已经解析好的拍摄参数；源图 EXIF 缺失的字段用这里补齐（RAW 导出尤其需要）
-     * @return 保存结果，包含相册 Uri
+     * @param settings 导出选项；null 时使用默认（JPG 质量 100、保留 EXIF、原尺寸、默认命名）
      */
     fun save(
         context: Context,
@@ -64,33 +69,165 @@ object ImageExporter {
         quality: Int,
         exifSource: Uri?,
         keepExif: Boolean,
-        exifInfo: ExifInfo? = null
+        exifInfo: ExifInfo? = null,
+        settings: ExportSettings? = null
     ): Result {
         val cacheFile = File(
             context.cacheDir,
             "export_" + System.currentTimeMillis() + "." + format.extension
         )
         try {
-            // 1) 编码到临时文件
-            cacheFile.outputStream().use { out ->
-                val ok = bitmap.compress(
-                    if (format == Format.JPEG) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG,
-                    quality.coerceIn(0, 100),
-                    out
-                )
-                if (!ok) throw IOException("图片编码失败")
-            }
-
-            // 2) 可选：把原图 EXIF 写进临时文件（PNG 暂不支持写 EXIF）
+            val encoder = encodeToFile(bitmap, format, quality, cacheFile, settings?.jpeg444 ?: true)
+            // 仅 JPEG 支持通过 ExifInterface 写 EXIF（PNG / TIFF 不处理）
             if (keepExif && format == Format.JPEG) {
-                runCatching { writeExif(context, exifSource, cacheFile, exifInfo) }
+                runCatching {
+                    writeExif(
+                        context, exifSource, cacheFile, exifInfo,
+                        keepGps = settings?.keepGps ?: false
+                    )
+                }
                 // EXIF 写入失败不应阻断导出，直接忽略
             }
-
-            // 3) 插入相册并拷贝数据
-            return insertIntoMediaStore(context, cacheFile, format)
+            val (displayName, relativePath) = resolveTarget(context, exifSource, exifInfo, bitmap, format, settings)
+            return insertFile(context, cacheFile, format, displayName, relativePath).copy(encoder = encoder)
         } finally {
             cacheFile.delete()
+        }
+    }
+
+    /**
+     * 把已经编码好的文件写进相册（TIFF 16bit 等由调用方流式写出的临时文件用）。
+     */
+    fun insertFile(
+        context: Context,
+        source: File,
+        format: Format,
+        displayName: String,
+        relativePath: String
+    ): Result {
+        val resolver = context.contentResolver
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Images.Media.MIME_TYPE, format.mimeType)
+            put(MediaStore.Images.Media.RELATIVE_PATH, relativePath)
+            put(MediaStore.Images.Media.DATE_TAKEN, System.currentTimeMillis())
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(collection, values)
+            ?: throw IOException("无法在相册中创建文件")
+        try {
+            resolver.openOutputStream(uri)?.use { out ->
+                source.inputStream().use { input -> input.copyTo(out, 1 shl 16) }
+            } ?: throw IOException("无法打开相册输出流")
+            val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+            resolver.update(uri, done, null, null)
+            return Result(uri, displayName, relativePath)
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
+        }
+    }
+
+    /** 计算导出文件名与相册相对目录 */
+    fun resolveTarget(
+        context: Context,
+        exifSource: Uri?,
+        exifInfo: ExifInfo?,
+        bitmap: Bitmap,
+        format: Format,
+        settings: ExportSettings?,
+        seq: Int = 0
+    ): Pair<String, String> {
+        val pattern = settings?.fileNamePattern ?: FileNameTemplate.DEFAULT_PATTERN
+        val sourceName = exifSource?.let { queryDisplayName(context, it) }
+        val base = FileNameTemplate.resolve(
+            pattern = pattern,
+            exif = exifInfo,
+            sourceName = sourceName,
+            width = bitmap.width,
+            height = bitmap.height,
+            seq = seq
+        )
+        val subFolder = FileNameTemplate.sanitizeSubFolder(settings?.subFolder ?: DEFAULT_ALBUM)
+        val relativePath = Environment.DIRECTORY_PICTURES + File.separator + subFolder
+        return "${base}.${format.extension}" to relativePath
+    }
+
+    /** 把位图编码到目标文件，返回编码器说明 */
+    private fun encodeToFile(
+        bitmap: Bitmap,
+        format: Format,
+        quality: Int,
+        target: File,
+        jpeg444: Boolean
+    ): String {
+        return when (format) {
+            Format.JPEG -> {
+                // 优先 libjpeg-turbo：4:4:4 色度 + 精确 DCT，画质优于系统编码
+                if (jpeg444 && NativeJpeg.encode(bitmap, quality, true, target.absolutePath)) {
+                    "JPEG 4:4:4"
+                } else {
+                    target.outputStream().use { out ->
+                        val ok = bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(0, 100), out)
+                        if (!ok) throw IOException("图片编码失败")
+                    }
+                    "JPEG"
+                }
+            }
+
+            Format.PNG -> {
+                target.outputStream().use { out ->
+                    val ok = bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    if (!ok) throw IOException("图片编码失败")
+                }
+                "PNG"
+            }
+
+            Format.TIFF -> {
+                // 从 8bit 位图写 16bit TIFF（调用方没有走 16bit 管线时的兜底）
+                writeTiff16FromBitmap(bitmap, target)
+                "TIFF 16bit"
+            }
+        }
+    }
+
+    /** 把 8bit 位图按 16bit 写出（v*257，无损扩位） */
+    fun writeTiff16FromBitmap(bitmap: Bitmap, target: File, exif: ExifInfo? = null) {
+        val width = bitmap.width
+        val height = bitmap.height
+        Tiff16Writer(
+            file = target,
+            width = width,
+            height = height,
+            make = exif?.make,
+            model = exif?.model
+        ).use { writer ->
+            val bandRows = (1_000_000 / width.coerceAtLeast(1)).coerceAtLeast(1)
+            val pixels = IntArray(width * bandRows)
+            val r16 = ShortArray(width * bandRows)
+            val g16 = ShortArray(width * bandRows)
+            val b16 = ShortArray(width * bandRows)
+            var y = 0
+            while (y < height) {
+                val rows = minOf(bandRows, height - y)
+                val count = width * rows
+                bitmap.getPixels(pixels, 0, width, 0, y, width, rows)
+                for (i in 0 until count) {
+                    val p = pixels[i]
+                    r16[i] = ((((p shr 16) and 0xFF) * 257)).toShort()
+                    g16[i] = ((((p shr 8) and 0xFF) * 257)).toShort()
+                    b16[i] = (((p and 0xFF) * 257)).toShort()
+                }
+                for (row in 0 until rows) {
+                    writer.writeRow(
+                        r16.copyOfRange(row * width, row * width + width),
+                        g16.copyOfRange(row * width, row * width + width),
+                        b16.copyOfRange(row * width, row * width + width)
+                    )
+                }
+                y += rows
+            }
         }
     }
 
@@ -121,13 +258,22 @@ object ImageExporter {
      * 原图无损直出：把源文件字节原样写入相册（含原始 EXIF、ICC 与压缩数据），
      * 不解码、不重新编码，因此没有任何代际损失。
      */
-    fun copyOriginal(context: Context, source: Uri, format: Format): Result {
+    fun copyOriginal(
+        context: Context,
+        source: Uri,
+        format: Format,
+        settings: ExportSettings? = null,
+        exifInfo: ExifInfo? = null
+    ): Result {
         val resolver = context.contentResolver
+        val exif = exifInfo
+        val pattern = settings?.fileNamePattern ?: "LUT_原图_{date}_{time}"
+        val sourceName = queryDisplayName(context, source)
+        val base = FileNameTemplate.resolve(pattern, exif, sourceName, 0, 0)
+        val subFolder = FileNameTemplate.sanitizeSubFolder(settings?.subFolder ?: DEFAULT_ALBUM)
+        val relativePath = Environment.DIRECTORY_PICTURES + File.separator + subFolder
+        val displayName = "${base}.${format.extension}"
         val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val relativePath = Environment.DIRECTORY_PICTURES + File.separator + ALBUM_NAME
-        val displayName = "LUT_原图_" +
-            SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) +
-            "." + format.extension
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Images.Media.MIME_TYPE, format.mimeType)
@@ -139,7 +285,7 @@ object ImageExporter {
             ?: throw IOException("无法在相册中创建文件")
         try {
             resolver.openInputStream(source)?.use { input ->
-                resolver.openOutputStream(target)?.use { output -> input.copyTo(output) }
+                resolver.openOutputStream(target)?.use { output -> input.copyTo(output, 1 shl 16) }
             } ?: throw IOException("无法读取原图")
             val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
             resolver.update(target, done, null, null)
@@ -150,53 +296,25 @@ object ImageExporter {
         }
     }
 
-    /** 插入 MediaStore（API 29+，无需写存储权限） */
-    private fun insertIntoMediaStore(context: Context, source: File, format: Format): Result {
-        val resolver = context.contentResolver
-        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val relativePath = Environment.DIRECTORY_PICTURES + File.separator + ALBUM_NAME
-        val displayName = "LUT_" +
-            SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) +
-            "." + format.extension
-
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
-            put(MediaStore.Images.Media.MIME_TYPE, format.mimeType)
-            put(MediaStore.Images.Media.RELATIVE_PATH, relativePath)
-            put(MediaStore.Images.Media.DATE_TAKEN, System.currentTimeMillis())
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }
-
-        val uri = resolver.insert(collection, values)
-            ?: throw IOException("无法在相册中创建文件")
-
-        try {
-            resolver.openOutputStream(uri)?.use { out ->
-                source.inputStream().use { input -> input.copyTo(out) }
-            } ?: throw IOException("无法打开相册输出流")
-
-            val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
-            resolver.update(uri, done, null, null)
-            return Result(uri, displayName, relativePath)
-        } catch (t: Throwable) {
-            // 失败时清理半成品条目，避免相册里出现 0 字节文件
-            runCatching { resolver.delete(uri, null, null) }
-            throw t
-        }
-    }
+    private fun queryDisplayName(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    }.getOrNull()
 
     /**
      * 把拍摄参数写进导出文件。
      *
      * 1. 先从源图（JPG 等）整组复制关键标签；
      * 2. 源图读不到（例如 RAW 容器）或个别标签缺失时，用已经解析好的 [ExifInfo] 补齐；
-     * 3. 方向统一写成 NORMAL，因为旋转已经在解码阶段「烘焙」进像素了。
+     * 3. 方向统一写成 NORMAL，因为旋转已经在解码阶段「烘焙」进像素了；
+     * 4. GPS 默认剥离（隐私），只有 [keepGps] 为 true 时才从源图复制位置标签。
      */
     private fun writeExif(
         context: Context,
         source: Uri?,
         targetFile: File,
-        exifInfo: ExifInfo?
+        exifInfo: ExifInfo?,
+        keepGps: Boolean
     ) {
         val targetExif = ExifInterface(targetFile.absolutePath)
 
@@ -206,7 +324,8 @@ object ImageExporter {
                     ExifInterface(pfd.fileDescriptor)
                 }
                 sourceExif?.let { exif ->
-                    COPIED_TAGS.forEach { tag ->
+                    val tags = if (keepGps) COPIED_TAGS + GPS_TAGS else COPIED_TAGS
+                    tags.forEach { tag ->
                         exif.getAttribute(tag)?.let { value ->
                             runCatching { targetExif.setAttribute(tag, value) }
                         }
@@ -266,7 +385,7 @@ object ImageExporter {
         return "${scaled / a}/${10_000L / a}"
     }
 
-    /** 需要原样搬运的 EXIF 标签 */
+    /** 需要原样搬运的 EXIF 标签（不含位置信息） */
     private val COPIED_TAGS = listOf(
         ExifInterface.TAG_MAKE,
         ExifInterface.TAG_MODEL,
@@ -287,4 +406,21 @@ object ImageExporter {
         ExifInterface.TAG_DATETIME,
         ExifInterface.TAG_SOFTWARE
     )
+
+    /** 位置信息标签（仅在用户显式选择「保留 GPS」时复制） */
+    private val GPS_TAGS = listOf(
+        ExifInterface.TAG_GPS_LATITUDE,
+        ExifInterface.TAG_GPS_LATITUDE_REF,
+        ExifInterface.TAG_GPS_LONGITUDE,
+        ExifInterface.TAG_GPS_LONGITUDE_REF,
+        ExifInterface.TAG_GPS_ALTITUDE,
+        ExifInterface.TAG_GPS_ALTITUDE_REF,
+        ExifInterface.TAG_GPS_TIMESTAMP,
+        ExifInterface.TAG_GPS_DATESTAMP,
+        ExifInterface.TAG_GPS_PROCESSING_METHOD
+    )
+
+    /** 占位：兼容旧调用（旧代码里用过的日期格式化） */
+    @Suppress("unused")
+    private fun stamp(): String = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
 }

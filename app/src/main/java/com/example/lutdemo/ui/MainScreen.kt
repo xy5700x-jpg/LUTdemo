@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,7 +39,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,8 +52,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.lutdemo.core.ExifInfo
+import com.example.lutdemo.core.export.CompareExporter
+import com.example.lutdemo.core.export.ExportSettings
 import com.example.lutdemo.core.export.ImageExporter
 import com.example.lutdemo.core.params.EditParams
+import com.example.lutdemo.core.raw.RawInfo
 import com.example.lutdemo.ui.components.AdjustSlider
 import com.example.lutdemo.ui.components.ChipSelector
 import com.example.lutdemo.ui.components.CompareMode
@@ -75,16 +78,9 @@ import com.example.lutdemo.ui.sections.PresetsSection
 import com.example.lutdemo.ui.sections.WatermarkSection
 import kotlin.math.roundToInt
 
-/** 批量导出时暂存的导出选项 */
-private data class BatchOptions(
-    val format: ImageExporter.Format = ImageExporter.Format.JPEG,
-    val quality: Int = 95,
-    val keepExif: Boolean = true
-)
-
 /**
  * 主页面：
- * 选图 → 配方 / LUT / 光效 / 曲线 / 颜色 / 混色 / 分级 / 效果 / 水印 → 对比预览 → 导出。
+ * 选图 → 配方 / LUT / 光效 / 曲线 / 颜色 / 混色 / 分级 / 局部 / 细节 / 效果 / 胶片 / 画框 / 裁剪 / 修复 / 水印 → 对比预览 → 导出。
  *
  * 布局参考 Lightroom 移动端：上方预览 + 对比交互，下方一排工具分页，每页只显示当前工具的面板。
  */
@@ -93,6 +89,7 @@ private data class BatchOptions(
 fun MainScreen(viewModel: EditorViewModel = viewModel()) {
     val state by viewModel.state.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
 
     // 一次性消息 → Snackbar
     LaunchedEffect(state.message) {
@@ -109,7 +106,6 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
     ) { uri -> uri?.let(viewModel::onImageSelected) }
 
     // RAW 文件：系统相册通常不显示 RAW，走 SAF 文件选择器（*/* 兼容各家文件管理器对 RAW MIME 的差异）
-    val context = LocalContext.current
     val pickRaw = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -125,10 +121,27 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
         }
     }
 
+    // 批量 RAW：SAF 多选（系统相册多选里常常看不到 ARW / CR3 等 RAW）
+    var batchSettings by remember { mutableStateOf(ExportSettings()) }
+    var batchOverride by remember { mutableStateOf<EditParams?>(null) }
+    val pickBatchRaw = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.exportBatch(uris, batchSettings, batchOverride)
+        }
+        batchOverride = null
+    }
+
     // 本地文件选择（SAF，用来选 .cube）
     val pickLut = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let(viewModel::onLutSelected) }
+
+    // 导出当前调色为 .cube
+    val createCubeDoc = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri -> uri?.let(viewModel::exportCube) }
 
     // 预设文件导入 / 导出
     val pickPresetImport = rememberLauncherForActivityResult(
@@ -137,6 +150,11 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
     val createPresetDoc = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri -> uri?.let(viewModel::exportPreset) }
+
+    // Lightroom XMP 预设导入
+    val pickXmp = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let(viewModel::importXmp) }
 
     // 参考图追色：选一张参考图 → 分析统计 → 自动套参数
     val pickReference = rememberLauncherForActivityResult(
@@ -151,25 +169,27 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri -> uri?.let(viewModel::exportBundle) }
 
+    // 水印 logo / 叠加图层
+    val pickLogo = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri -> uri?.let(viewModel::importWatermarkLogo) }
+    val pickOverlay = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri -> uri?.let(viewModel::importOverlay) }
+
     // 批量导出：多选图片 → 依次套用当前参数（或快照参数）导出
-    var batchOptions by remember { mutableStateOf(BatchOptions()) }
-    var batchOverride by remember { mutableStateOf<EditParams?>(null) }
     val batchContract = remember { ActivityResultContracts.PickMultipleVisualMedia() }
     val pickBatch = rememberLauncherForActivityResult(contract = batchContract) { uris ->
         if (uris.isNotEmpty()) {
-            viewModel.exportBatch(
-                uris,
-                batchOptions.format,
-                batchOptions.quality,
-                batchOptions.keepExif,
-                batchOverride
-            )
+            viewModel.exportBatch(uris, batchSettings, batchOverride)
         }
         batchOverride = null
     }
 
     var showExportDialog by remember { mutableStateOf(false) }
     var showBatchDialog by remember { mutableStateOf(false) }
+    var showExifDialog by remember { mutableStateOf(false) }
+    var showCompareDialog by remember { mutableStateOf(false) }
     var compareMode by remember { mutableStateOf(CompareMode.SPLIT) }
     var tool by remember { mutableStateOf(EditorTool.PRESETS) }
 
@@ -251,6 +271,22 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 ) { Text("批量导出") }
 
                 OutlinedButton(
+                    onClick = {
+                        batchOverride = null
+                        batchSettings = batchSettings
+                        pickBatchRaw.launch(arrayOf("*/*"))
+                    },
+                    enabled = !state.batchRunning,
+                    contentPadding = actionPadding
+                ) { Text("批量 RAW") }
+
+                OutlinedButton(
+                    onClick = { showCompareDialog = true },
+                    enabled = state.processed != null && !state.isExporting,
+                    contentPadding = actionPadding
+                ) { Text("对比拼图") }
+
+                OutlinedButton(
                     onClick = viewModel::toggleHistogram,
                     contentPadding = actionPadding
                 ) { Text(if (state.showHistogram) "直方图 开" else "直方图 关") }
@@ -303,7 +339,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                     val tapHint: String? = when {
                         state.eyedropperActive -> "吸管已开启：点画面中性灰区域"
                         state.healMode -> "修复模式：点画面上的污点"
-                        state.maskTapActive -> "局部蒙版：点画面取点"
+                        state.maskTapActive -> if (state.maskEraseMode) "蒙版擦除：点画面擦除区域" else "局部蒙版：点画面取点"
                         else -> null
                     }
                     val onCanvasTap: ((Float, Float) -> Unit)? = when {
@@ -330,7 +366,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    ExifSummary(state.exif)
+                    ExifSummary(state.exif, onClick = { showExifDialog = true })
                     state.aiSummary?.let { summary ->
                         Text(
                             text = "AI：$summary",
@@ -339,7 +375,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                         )
                     }
                     Text(
-                        text = "长按预览看原图；分屏模式拖动分割线；「吸管」校准白平衡；「修复 / 局部」可点画面取点",
+                        text = "长按预览看原图；分屏模式拖动分割线；「吸管」校准白平衡；「修复 / 局部」可点画面取点；点 EXIF 行看完整参数",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -368,11 +404,12 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                     onImportBundle = { pickBundleImport.launch(arrayOf("application/zip", "*/*")) },
                     onBatchSnapshot = { snapshot ->
                         batchOverride = snapshot.params
-                        batchOptions = BatchOptions()
+                        batchSettings = ExportSettings()
                         pickBatch.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
-                    }
+                    },
+                    onImportXmp = { pickXmp.launch(arrayOf("*/*")) }
                 )
 
                 EditorTool.LIGHT -> LightSection(state, viewModel)
@@ -382,7 +419,11 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 EditorTool.GRADING -> GradingSection(state, viewModel)
                 EditorTool.LOCAL -> LocalSection(state, viewModel)
                 EditorTool.DETAIL -> DetailSection(state, viewModel)
-                EditorTool.EFFECTS -> EffectsSection(state, viewModel)
+                EditorTool.EFFECTS -> EffectsSection(state, viewModel, onPickOverlay = {
+                    pickOverlay.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                })
                 EditorTool.FILM -> FilmSection(state, viewModel)
                 EditorTool.FRAME -> FrameSection(state, viewModel)
                 EditorTool.GEOMETRY -> GeometrySection(state, viewModel)
@@ -390,13 +431,19 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 EditorTool.LUT -> LutSection(
                     state = state,
                     onImportLut = { pickLut.launch(arrayOf("*/*")) },
-                    viewModel = viewModel
+                    viewModel = viewModel,
+                    onExportCube = { createCubeDoc.launch("lutdemo_lut.cube") }
                 )
 
                 EditorTool.WATERMARK -> WatermarkSection(
                     config = state.params.watermark,
                     exif = state.exif,
-                    viewModel = viewModel
+                    viewModel = viewModel,
+                    onPickLogo = {
+                        pickLogo.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
                 )
             }
 
@@ -408,13 +455,14 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
         ExportDialog(
             title = "导出图片",
             confirmLabel = "导出",
-            note = "未做任何编辑且格式一致时，直接无损复制原文件（不重新压缩）；" +
-                "有编辑时按原图分辨率渲染，仅内存不足时兜底降采样。" +
-                "JPG 为有损格式，要完全无损请选 PNG。",
+            note = "未做任何编辑且格式一致、未改尺寸时，直接无损复制原文件（不重新压缩）；" +
+                "有编辑时按原图分辨率渲染（或按所选长边缩小），仅内存不足时兜底降采样。" +
+                "JPG 优先用 4:4:4 色度编码；要完全无损请选 PNG 或 16bit TIFF。",
+            initial = ExportSettings(),
             onDismiss = { showExportDialog = false },
-            onConfirm = { format, quality, keepExif ->
+            onConfirm = { settings ->
                 showExportDialog = false
-                viewModel.export(format, quality, keepExif)
+                viewModel.export(settings)
             }
         )
     }
@@ -424,15 +472,56 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
             title = "批量导出",
             confirmLabel = "选择图片",
             note = "下一步会打开系统相册多选图片；选中的每张图都会套用当前的调色 / LUT / 水印 / 几何参数，" +
-                "并各自保留自己的 EXIF。处理过程中可在页面顶部取消。",
+                "并各自保留自己的 EXIF。处理过程中可在页面顶部取消。要批量处理 RAW 请用主界面的「批量 RAW」。",
+            initial = batchSettings,
             onDismiss = { showBatchDialog = false },
-            onConfirm = { format, quality, keepExif ->
+            onConfirm = { settings ->
                 showBatchDialog = false
-                batchOptions = BatchOptions(format, quality, keepExif)
+                batchSettings = settings
                 pickBatch.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                 )
             }
+        )
+    }
+
+    if (showCompareDialog) {
+        var layout by remember { mutableStateOf(CompareExporter.Layout.HORIZONTAL) }
+        AlertDialog(
+            onDismissRequest = { showCompareDialog = false },
+            title = { Text("导出前后对比拼图") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ChipSelector(
+                        options = CompareExporter.Layout.entries.map { it to it.label },
+                        selected = layout,
+                        onSelect = { layout = it }
+                    )
+                    Text(
+                        text = "把当前原图与效果图拼成一张图保存到相册，带「原图 / 效果」角标，适合发社交平台做 Before / After。",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showCompareDialog = false
+                    viewModel.exportCompare(layout)
+                }) { Text("导出拼图") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCompareDialog = false }) { Text("取消") }
+            }
+        )
+    }
+
+    if (showExifDialog) {
+        ExifDetailDialog(
+            exif = state.exif,
+            rawInfo = state.rawInfo,
+            width = state.original?.width ?: 0,
+            height = state.original?.height ?: 0,
+            onDismiss = { showExifDialog = false }
         )
     }
 
@@ -542,54 +631,139 @@ private fun EmptyHint() {
     }
 }
 
-/** 预览下方的一行 EXIF 摘要 */
+/** 预览下方的一行 EXIF 摘要（点击查看完整参数） */
 @Composable
-private fun ExifSummary(exif: ExifInfo?) {
-    if (exif == null) return
+private fun ExifSummary(exif: ExifInfo?, onClick: () -> Unit) {
     val parts = listOfNotNull(
-        exif.model,
-        exif.lens,
-        exif.apertureText,
-        exif.shutterText,
-        exif.isoText,
-        exif.focalText,
-        exif.dateTimeText
+        exif?.model,
+        exif?.lens,
+        exif?.apertureText,
+        exif?.shutterText,
+        exif?.isoText,
+        exif?.focalText,
+        exif?.dateTimeText
     )
-    if (parts.isEmpty()) return
+    val text = if (parts.isEmpty()) "查看 EXIF 信息" else parts.joinToString("  ·  ")
     Text(
-        text = parts.joinToString("  ·  "),
+        text = text,
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.clickable(onClick = onClick)
     )
 }
 
-/** 导出 / 批量导出共用的选项对话框：格式、JPG 质量、是否保留 EXIF */
+/** 完整 EXIF / RAW 信息弹窗 */
+@Composable
+private fun ExifDetailDialog(
+    exif: ExifInfo?,
+    rawInfo: RawInfo?,
+    width: Int,
+    height: Int,
+    onDismiss: () -> Unit
+) {
+    val rows = ArrayList<Pair<String, String>>()
+    if (width > 0 && height > 0) rows += "当前预览尺寸" to "$width × $height"
+    rawInfo?.let { info ->
+        rows += "来源" to "RAW · ${info.kind}"
+        rows += "解码方式" to if (info.nativeDecode) "原生解码（LibRaw / 去马赛克）" else "内嵌 JPEG 预览"
+        if (info.rawWidth != null && info.rawHeight != null) {
+            rows += "RAW 画幅" to "${info.rawWidth} × ${info.rawHeight}"
+        }
+        if (info.nativeDecode) rows += "编辑分辨率" to "${info.previewWidth} × ${info.previewHeight}"
+        info.wbKelvin?.let { kelvin ->
+            rows += "机内白平衡（估算）" to "≈ ${kelvin}K"
+        }
+    }
+    if (exif != null) {
+        exif.make?.let { rows += "品牌" to it }
+        exif.model?.let { rows += "机型" to it }
+        exif.lens?.let { rows += "镜头" to it }
+        exif.fNumber?.let { rows += "光圈" to "f/${trimDecimal(it)}" }
+        exif.exposureTime?.let { rows += "快门" to (exif.shutterText ?: "—") }
+        exif.iso?.let { rows += "ISO" to it.toString() }
+        exif.focalLength?.let { rows += "焦距" to "${it.roundToInt()}mm" }
+        exif.dateTime?.let { rows += "拍摄时间" to it }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("EXIF / 文件信息") },
+        text = {
+            if (rows.isEmpty()) {
+                Text("这张图片没有可读取的 EXIF 信息", style = MaterialTheme.typography.bodySmall)
+            } else {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.height(320.dp).verticalScroll(rememberScrollState())
+                ) {
+                    rows.forEach { (label, value) ->
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(0.42f)
+                            )
+                            Text(
+                                text = value,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(0.58f)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        }
+    )
+}
+
+private fun trimDecimal(v: Double): String =
+    if (v == v.roundToInt().toDouble()) v.roundToInt().toString() else String.format(java.util.Locale.US, "%.1f", v)
+
+/** 导出 / 批量导出共用的选项对话框：格式、JPG 质量、长边、命名模板、子目录、EXIF / GPS / 4:4:4 */
 @Composable
 private fun ExportDialog(
     title: String,
     confirmLabel: String,
     note: String,
+    initial: ExportSettings,
     onDismiss: () -> Unit,
-    onConfirm: (ImageExporter.Format, Int, Boolean) -> Unit
+    onConfirm: (ExportSettings) -> Unit
 ) {
-    var format by remember { mutableStateOf(ImageExporter.Format.JPEG) }
-    var quality by remember { mutableFloatStateOf(100f) }
-    var keepExif by remember { mutableStateOf(true) }
+    var format by remember { mutableStateOf(initial.format) }
+    var quality by remember { mutableStateOf(initial.quality.toFloat()) }
+    var keepExif by remember { mutableStateOf(initial.keepExif) }
+    var keepGps by remember { mutableStateOf(initial.keepGps) }
+    var longEdge by remember { mutableStateOf(initial.longEdge) }
+    var pattern by remember { mutableStateOf(initial.fileNamePattern) }
+    var subFolder by remember { mutableStateOf(initial.subFolder) }
+    var jpeg444 by remember { mutableStateOf(initial.jpeg444) }
+
+    val isJpeg = format == ImageExporter.Format.JPEG
+    val isTiff = format == ImageExporter.Format.TIFF
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .height(430.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 ChipSelector(
                     options = listOf(
                         ImageExporter.Format.JPEG to "JPG",
-                        ImageExporter.Format.PNG to "PNG"
+                        ImageExporter.Format.PNG to "PNG（无损 8bit）",
+                        ImageExporter.Format.TIFF to "TIFF（无损 16bit）"
                     ),
                     selected = format,
                     onSelect = { format = it }
                 )
-                if (format == ImageExporter.Format.JPEG) {
+                if (isJpeg) {
                     AdjustSlider(
                         label = "JPG 质量",
                         value = quality,
@@ -597,18 +771,63 @@ private fun ExportDialog(
                         valueText = quality.roundToInt().toString(),
                         onChange = { quality = it }
                     )
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Switch(checked = jpeg444, onCheckedChange = { jpeg444 = it })
+                        Text(
+                            text = "4:4:4 色度（不降采样，画质更好）",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                // 长边尺寸
+                ChipSelector(
+                    options = listOf(
+                        0 to "原尺寸",
+                        4096 to "长边 4096",
+                        2048 to "长边 2048",
+                        1080 to "长边 1080"
+                    ),
+                    selected = longEdge,
+                    onSelect = { longEdge = it }
+                )
+                OutlinedTextField(
+                    value = pattern,
+                    onValueChange = { pattern = it },
+                    label = { Text("文件命名模板") },
+                    supportingText = {
+                        Text("{name} {date} {time} {model} {lens} {width} {height} {iso} {seq}", style = MaterialTheme.typography.labelSmall)
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = subFolder,
+                    onValueChange = { subFolder = it },
+                    label = { Text("相册子目录（Pictures/…）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Switch(
                         checked = keepExif,
                         onCheckedChange = { keepExif = it },
-                        enabled = format == ImageExporter.Format.JPEG
+                        enabled = isJpeg
                     )
                     Text(
-                        text = "保留原始 EXIF",
+                        text = if (isTiff) "TIFF 已内嵌基础拍摄参数（无法写完整 EXIF）" else "保留原始 EXIF",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Switch(
+                        checked = keepGps,
+                        onCheckedChange = { keepGps = it },
+                        enabled = isJpeg && keepExif
+                    )
+                    Text(
+                        text = "保留 GPS 位置信息（默认剥离，保护隐私）",
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(start = 8.dp)
                     )
@@ -619,14 +838,27 @@ private fun ExportDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "保存位置：相册 Pictures/LUTDemo",
+                    text = "保存位置：相册 Pictures/" + subFolder.ifBlank { "LUTDemo" },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(format, quality.roundToInt(), keepExif) }) {
+            TextButton(onClick = {
+                onConfirm(
+                    ExportSettings(
+                        format = format,
+                        quality = quality.roundToInt(),
+                        keepExif = keepExif,
+                        keepGps = keepGps && keepExif && isJpeg,
+                        longEdge = longEdge,
+                        fileNamePattern = pattern,
+                        subFolder = subFolder,
+                        jpeg444 = jpeg444
+                    )
+                )
+            }) {
                 Text(confirmLabel)
             }
         },

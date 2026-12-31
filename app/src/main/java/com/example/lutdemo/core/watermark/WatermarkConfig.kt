@@ -43,5 +43,18 @@ data class WatermarkConfig(
     val color: Int = 0xFFFFFFFF.toInt(),
     val alpha: Float = 0.85f,
     val position: WatermarkPosition = WatermarkPosition.BOTTOM_RIGHT,
-    val marginPercent: Float = 3f
-)
+    val marginPercent: Float = 3f,
+    /** 图片水印（logo）在应用私有目录的绝对路径；null 表示没有 */
+    val imagePath: String? = null,
+    /** logo 宽度，占图片短边的百分比 1..60 */
+    val imageScalePercent: Float = 14f,
+    /** logo 不透明度 0f..1f */
+    val imageOpacity: Float = 0.85f,
+    /** logo 位置（与文字位置独立） */
+    val imagePosition: WatermarkPosition = WatermarkPosition.BOTTOM_RIGHT,
+    /** logo 边距，占短边的百分比 */
+    val imageMarginPercent: Float = 3f
+) {
+    /** 是否有图片水印 */
+    val hasImage: Boolean get() = !imagePath.isNullOrBlank()
+}

@@ -23,11 +23,16 @@ object MaskMath {
         if (width <= 0 || height <= 0) return 0f
         val u = (x + 0.5f) / width
         val v = (y + 0.5f) / height
-        return when (mask.type) {
+        var w = when (mask.type) {
             MaskType.LINEAR -> linearWeight(mask, u, v)
             MaskType.RADIAL -> radialWeight(mask, u, v)
             MaskType.BRUSH -> brushWeight(mask.stamps, x, y, width, height)
         }
+        // 画笔擦除：从已画出的区域里减去擦除笔触
+        if (mask.type == MaskType.BRUSH && mask.eraseStamps.isNotEmpty()) {
+            w = (w - brushWeight(mask.eraseStamps, x, y, width, height)).coerceAtLeast(0f)
+        }
+        return (w * mask.density.coerceIn(0f, 1f)).coerceIn(0f, 1f)
     }
 
     /** 归一化坐标处的权重（UI 预览用） */
@@ -71,8 +76,9 @@ object MaskMath {
             val dy = y + 0.5f - cy
             val d = sqrt(dx * dx + dy * dy) / radiusPx
             if (d >= 1f) continue
-            // 55% 以内满强度，之后平滑衰减到 0
-            val w = (1f - smoothStep(0.55f, 1f, d)) * stamp.strength.coerceIn(0f, 1f)
+            // 硬度以内满强度，之后平滑衰减到 0（默认 0.55 与旧版一致）
+            val hard = stamp.hardness.coerceIn(0.05f, 0.98f)
+            val w = (1f - smoothStep(hard, 1f, d)) * stamp.strength.coerceIn(0f, 1f)
             if (w > best) best = w
         }
         return best
