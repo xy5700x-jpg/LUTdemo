@@ -97,6 +97,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -295,8 +296,33 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
     var showCompareDialog by remember { mutableStateOf(false) }
     var compareMode by remember { mutableStateOf(CompareMode.SPLIT) }
     val tool = state.activeTool
-
-    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { innerPadding ->
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            if (state.original != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 8.dp,
+                    shadowElevation = 10.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(top = 6.dp, bottom = 4.dp)
+                    ) {
+                        Text(
+                            text = "编辑工具",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, bottom = 2.dp)
+                        )
+                        ToolTabBar(selected = tool, onSelect = viewModel::setTool)
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -313,21 +339,36 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "LUTdemo",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "PRO",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 2.sp
-                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "LUTdemo",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "手机专业修图 · RAW / LUT / FILM",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        letterSpacing = 1.15.sp,
+                        maxLines = 1
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(99.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+                ) {
+                    Text(
+                        text = "PRO",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 1.8.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
                 IconAction(
                     icon = when (state.themeMode) {
                         com.example.lutdemo.ui.theme.ThemeMode.SYSTEM -> Icons.Filled.BrightnessAuto
@@ -344,7 +385,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 )
             }
             Text(
-                text = "LUT · 曲线 · 局部 · 细节 · 胶片 · 裁剪 · 修复 · 画框 · RAW",
+                text = if (state.imageUri != null) "精细控制 · 实时预览 · 无损工作流" else "专业色彩工作流，从一张照片开始",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -491,7 +532,15 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 )
             } else {
                 val processed = state.processed ?: original
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
+                ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -563,13 +612,47 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                         }
                     }
                 }
+                }
             }
 
             // 工具分页与编辑面板只在加载图片后展开；空态用能力网格，避免页面过长
             if (original != null) {
-                // 工具分页：图标 + 短标签，每页只显示一个面板
-                ToolTabBar(selected = tool, onSelect = viewModel::setTool)
+                // 工具入口固定在屏幕底部，编辑面板随页面滚动，便于单手操作。
 
+                // 面板采用独立工作区卡片，明确当前工具，同时保留轻量切换动效
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
+                ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "精细调整",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            text = tool.label.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            letterSpacing = 1.2.sp
+                        )
+                    }
                 // 面板切换：淡入 + 横向轻滑，替代生硬跳变
                 AnimatedContent(
                     targetState = tool,
@@ -637,6 +720,8 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                     )
 
                     EditorTool.AI -> AiSection(state, viewModel)
+                }
+                }
                 }
                 }
             } else {
