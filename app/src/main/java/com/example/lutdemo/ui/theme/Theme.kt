@@ -33,9 +33,9 @@ private val LightScheme = lightColorScheme(
  * 低环境亮度让画面色彩判断更准，也更省电（OLED）。
  */
 private val DarkScheme = darkColorScheme(
-    primary = Color(0xFFE4B04E),
+    primary = Color(0xFFD9B879),
     onPrimary = Color(0xFF191204),
-    secondary = Color(0xFFC9B78E),
+    secondary = Color(0xFFC7B28A),
     background = Color(0xFF08080A),
     surface = Color(0xFF15151A),
     surfaceVariant = Color(0xFF1C1C22),
