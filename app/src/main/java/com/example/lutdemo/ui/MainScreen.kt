@@ -97,6 +97,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -295,6 +296,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
     var showCompareDialog by remember { mutableStateOf(false) }
     var compareMode by remember { mutableStateOf(CompareMode.SPLIT) }
     val tool = state.activeTool
+    val isWideLayout = LocalConfiguration.current.screenWidthDp >= 700
 
     Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { innerPadding ->
         Column(
@@ -302,7 +304,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = if (isWideLayout) 32.dp else 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Spacer(Modifier.height(4.dp))
@@ -506,7 +508,15 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 )
             } else {
                 val processed = state.processed ?: original
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
+                ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -544,7 +554,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                         original = original,
                         processed = processed,
                         mode = compareMode,
-                        modifier = Modifier.height(dimensionResource(R.dimen.preview_height)),
+                        modifier = Modifier.height(if (isWideLayout) 460.dp else dimensionResource(R.dimen.preview_height)),
                         showHistogram = state.showHistogram,
                         histogram = state.histogram,
                         tapHint = tapHint,
@@ -578,6 +588,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                         }
                     }
                 }
+                }
             }
 
             // 工具分页与编辑面板只在加载图片后展开；空态用能力网格，避免页面过长
@@ -585,6 +596,40 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 // 工具分页：图标 + 短标签，每页只显示一个面板
                 ToolTabBar(selected = tool, onSelect = viewModel::setTool)
 
+                // 面板采用独立工作区卡片，明确当前工具，同时保留轻量切换动效
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
+                ) {
+                Column(
+                    modifier = Modifier.padding(if (isWideLayout) 20.dp else 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "精细调整",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            text = tool.label.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            letterSpacing = 1.2.sp
+                        )
+                    }
                 // 面板切换：淡入 + 横向轻滑，替代生硬跳变
                 AnimatedContent(
                     targetState = tool,
@@ -652,6 +697,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                     )
 
                     EditorTool.AI -> AiSection(state, viewModel)
+                }
                 }
                 }
             } else {
