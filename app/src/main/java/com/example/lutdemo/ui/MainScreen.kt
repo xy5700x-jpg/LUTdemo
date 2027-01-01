@@ -700,6 +700,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                 }
                 }
                 }
+                }
             } else {
                 HomeCapabilities()
             }
