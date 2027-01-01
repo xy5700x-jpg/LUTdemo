@@ -8,6 +8,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -80,45 +82,58 @@ fun ToolTabBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(cs.surfaceVariant.copy(alpha = 0.58f))
+            .border(1.dp, cs.outlineVariant.copy(alpha = 0.8f), RoundedCornerShape(20.dp))
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 7.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         EditorTool.entries.forEach { tool ->
             val isOn = tool == selected
             val bg by animateColorAsState(
-                if (isOn) cs.primary.copy(alpha = 0.14f) else cs.surface,
-                tween(220), label = "tabBg"
-            )
-            val border by animateColorAsState(
-                if (isOn) cs.primary.copy(alpha = 0.45f) else cs.outlineVariant,
-                tween(220), label = "tabBorder"
+                if (isOn) cs.primary.copy(alpha = 0.15f) else Color.Transparent,
+                tween(220), label = "studioTabBg"
             )
             val fg by animateColorAsState(
                 if (isOn) cs.primary else cs.onSurfaceVariant,
-                tween(220), label = "tabFg"
+                tween(220), label = "studioTabFg"
             )
             val interactionSource = remember { MutableInteractionSource() }
-            Row(
+            Column(
                 modifier = Modifier
                     .pressScale(interactionSource)
-                    .clip(RoundedCornerShape(99.dp))
+                    .clip(RoundedCornerShape(15.dp))
                     .background(bg)
-                    .border(1.dp, border, RoundedCornerShape(99.dp))
                     .selectable(
                         selected = isOn,
                         interactionSource = interactionSource,
                         indication = null,
                         onClick = { onSelect(tool) }
                     )
-                    .padding(horizontal = 13.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Icon(tool.icon(), contentDescription = null, tint = fg, modifier = Modifier.size(15.dp))
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isOn) cs.primary.copy(alpha = 0.13f) else Color.Transparent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        tool.icon(),
+                        contentDescription = null,
+                        tint = fg,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
                 Text(
                     text = tool.label,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (isOn) FontWeight.SemiBold else FontWeight.Normal,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (isOn) FontWeight.SemiBold else FontWeight.Medium,
                     color = fg
                 )
             }
