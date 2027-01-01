@@ -296,15 +296,39 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
     var showCompareDialog by remember { mutableStateOf(false) }
     var compareMode by remember { mutableStateOf(CompareMode.SPLIT) }
     val tool = state.activeTool
-    val isWideLayout = LocalConfiguration.current.screenWidthDp >= 700
-
-    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { innerPadding ->
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            if (state.original != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 8.dp,
+                    shadowElevation = 10.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(top = 6.dp, bottom = 4.dp)
+                    ) {
+                        Text(
+                            text = "编辑工具",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, bottom = 2.dp)
+                        )
+                        ToolTabBar(selected = tool, onSelect = viewModel::setTool)
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = if (isWideLayout) 32.dp else 16.dp),
+                .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Spacer(Modifier.height(4.dp))
@@ -324,7 +348,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "PHOTO STUDIO  /  RAW · COLOR · FILM",
+                        text = "手机专业修图 · RAW / LUT / FILM",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         letterSpacing = 1.15.sp,
@@ -554,7 +578,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                         original = original,
                         processed = processed,
                         mode = compareMode,
-                        modifier = Modifier.height(if (isWideLayout) 460.dp else dimensionResource(R.dimen.preview_height)),
+                        modifier = Modifier.height(dimensionResource(R.dimen.preview_height)),
                         showHistogram = state.showHistogram,
                         histogram = state.histogram,
                         tapHint = tapHint,
@@ -593,8 +617,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
 
             // 工具分页与编辑面板只在加载图片后展开；空态用能力网格，避免页面过长
             if (original != null) {
-                // 工具分页：图标 + 短标签，每页只显示一个面板
-                ToolTabBar(selected = tool, onSelect = viewModel::setTool)
+                // 工具入口固定在屏幕底部，编辑面板随页面滚动，便于单手操作。
 
                 // 面板采用独立工作区卡片，明确当前工具，同时保留轻量切换动效
                 Surface(
@@ -603,7 +626,7 @@ fun MainScreen(viewModel: EditorViewModel = viewModel()) {
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
                 ) {
                 Column(
-                    modifier = Modifier.padding(if (isWideLayout) 20.dp else 14.dp),
+                    modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
